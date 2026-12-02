@@ -21,7 +21,11 @@
   "main": "index.js",
   "scripts": {
     "dev": "node --env-file .env --watch src/index.js",
-    "auditar:fechas": "node --env-file .env scripts/auditar-fechas-nacimiento.js"
+    "auditar:fechas": "node --env-file .env scripts/auditar-fechas-nacimiento.js",
+    "auditar:usuarios": "node --env-file .env scripts/auditar-usuarios.js",
+    "migrar:roles": "node --env-file .env scripts/migrar-roles.js",
+    "probar:admin-entrenador": "node --env-file .env tests/admin-entrenador.integracion.mjs",
+    "probar:guardias": "node --env-file .env tests/guardias-sesion.integracion.mjs"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

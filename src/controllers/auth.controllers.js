@@ -2,8 +2,12 @@ import crypto from "node:crypto";
 import { verifyPassword, generarPassword } from "../helpers/bcrypt.helpers.js";
 import { dbGetUserByEmail, dbGetUserForReset, dbUpdateUsuario, dbCreateUsuario, dbFindUserByEmail, dbValidarNivelYPlan, dbGetUsuarioConContrasena } from "../services/usuarios.services.js";
 import { generateToken } from "../helpers/jwt.helpers.js";
+import { rolesDe } from "../helpers/roles.helpers.js";
+import { EMAIL_REGEX } from "../helpers/validacionesUsuario.helpers.js";
 import { sendResetCodeEmail, sendContrasenaCambiadaEmail } from "../services/email.services.js";
 import { notificar } from "../services/notificaciones.services.js";
+import usuarioModel from "../models/usuarios.model.js";
+import { estadoDePerfil } from "../helpers/perfilCompleto.helpers.js";
 
 // Registro público
 const registrarUsuario = async (req, res) => {
@@ -17,6 +21,7 @@ const registrarUsuario = async (req, res) => {
     if (!nombre?.trim()) errors.nombre = 'El nombre es obligatorio';
     if (!apellido?.trim()) errors.apellido = 'El apellido es obligatorio';
     if (!email) errors.email = 'El correo es obligatorio';
+    else if (!EMAIL_REGEX.test(email)) errors.email = 'El correo no es válido';
 
     if (!contrasena || contrasena.length < 8) {
       errors.contrasena = 'La contraseña debe tener mínimo 8 caracteres';
@@ -131,6 +136,7 @@ const loginUsuario = async (req, res) => {
       apellido: userFound.apellido,
       email: userFound.email,
       rol: userFound.rol,
+      roles: rolesDe(userFound),
       status: userFound.status,
     };
     const token = generateToken(payload);
@@ -142,7 +148,7 @@ const loginUsuario = async (req, res) => {
     res.json({
       msg: "Login de usuario",
       token: token,
-      data: jsonObj,
+      data: { ...jsonObj, ...(await estadoDePerfil(userFound)) },
     });
   } catch (error) {
     console.error(error);
@@ -150,7 +156,7 @@ const loginUsuario = async (req, res) => {
   }
 };
 
-const renovarToken = (req, res) => {
+const renovarToken = async (req, res) => {
   try {
     const userFound = req.userFound;
 
@@ -160,6 +166,7 @@ const renovarToken = (req, res) => {
       apellido: userFound.apellido,
       email: userFound.email,
       rol: userFound.rol,
+      roles: rolesDe(userFound),
       status: userFound.status,
     };
     const newToken = generateToken(newPayload);
@@ -171,7 +178,7 @@ const renovarToken = (req, res) => {
     res.json({
       msg: "Autenticidad de Token verficada con exito",
       token: newToken,
-      data: jsOb,
+      data: { ...jsOb, ...(await estadoDePerfil(userFound)) },
     });
   } catch (error) {
     console.error(error);
@@ -309,7 +316,7 @@ const restablecerContrasena = async (req, res) => {
     // Guardar la nueva contraseña encriptada y borrar el código para que no se reutilice.
     // Si era una contraseña asignada por el admin, ya la eligió el usuario: no hay que pedirla otra vez
     await dbUpdateUsuario(result.user._id, {
-      $set: { contrasena: generarPassword(contrasena), resetAttempts: 0, debeCambiarContrasena: false },
+      $set: { contrasena: generarPassword(contrasena), resetAttempts: 0, debeCambiarContrasena: false, debeCambiarClave: false, claveCambiadaEn: new Date() },
       $unset: { resetCodeHash: 1, resetCodeExpires: 1 },
     });
 
@@ -332,7 +339,11 @@ const restablecerContrasena = async (req, res) => {
 // También es el cambio obligatorio del primer ingreso cuando el admin creó la cuenta
 const cambiarContrasena = async (req, res) => {
   try {
-    const { contrasenaActual, contrasena, confirmarContrasena } = req.body;
+    // Acepta también los nombres que usa el frontend de main: { actual, nueva, confirmar }
+    const body = req.body ?? {};
+    const contrasenaActual = body.contrasenaActual ?? body.actual;
+    const contrasena = body.contrasena ?? body.nueva;
+    const confirmarContrasena = body.confirmarContrasena ?? body.confirmar;
 
     const errors = {};
     if (!contrasenaActual) errors.contrasenaActual = "Escribe tu contraseña actual";
@@ -360,6 +371,8 @@ const cambiarContrasena = async (req, res) => {
     await dbUpdateUsuario(user._id, {
       contrasena: generarPassword(contrasena),
       debeCambiarContrasena: false,
+      debeCambiarClave: false,
+      claveCambiadaEn: new Date(),
     });
 
     // Aviso de seguridad: siempre por correo, sin importar las preferencias
@@ -370,7 +383,13 @@ const cambiarContrasena = async (req, res) => {
     }
     await notificar(user._id, 'seguridad', 'Tu contraseña fue cambiada');
 
-    res.json({ msg: "¡Contraseña actualizada!" });
+    // claveCambiadaEn invalida los tokens anteriores: se entrega uno nuevo para seguir en esta sesión
+    const actualizado = await usuarioModel.findById(user._id);
+    const token = generateToken({ _id: actualizado._id, nombre: actualizado.nombre, apellido: actualizado.apellido, email: actualizado.email, rol: actualizado.rol, roles: rolesDe(actualizado), status: actualizado.status });
+    const jsonObj = actualizado.toObject();
+    delete jsonObj.contrasena;
+
+    res.json({ msg: "¡Contraseña actualizada!", token, data: { ...jsonObj, ...(await estadoDePerfil(actualizado)) } });
   } catch (error) {
     console.error(error);
     res.status(500).json({ msg: "No se pudo actualizar la contraseña" });
@@ -378,7 +397,6 @@ const cambiarContrasena = async (req, res) => {
 };
 
 export {
-  registrarUsuario, loginUsuario, renovarToken,
+  registrarUsuario, loginUsuario, renovarToken, cambiarContrasena,
   olvideContrasena, verificarCodigo, restablecerContrasena,
-  cambiarContrasena,
 };
