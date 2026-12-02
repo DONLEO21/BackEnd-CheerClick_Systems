@@ -4,7 +4,10 @@ import {
 import { dbGetPerfilByUsuario } from "../services/perfilUsuario.services.js";
 import { dbGetContactosByUsuario } from "../services/contactoEmergencia.services.js";
 import { sendSolicitudEmail } from "../services/email.services.js";
-import { rutaCertificado } from "../services/archivos.services.js";
+import { notificar } from "../services/notificaciones.services.js";
+import { rutaCertificado, nombreDescargaCertificado } from "../services/archivos.services.js";
+import usuarioModel from "../models/usuarios.model.js";
+import { registrarAuditoria } from "../helpers/auditoria.helpers.js";
 
 const ESTADOS = ['Pendiente', 'Aprobada', 'Rechazada'];
 
@@ -44,7 +47,7 @@ const responderError = ( res, error, msg ) => {
 
 // ---------- Solicitudes de cuentas nuevas ----------
 
-// GET /api/usuarios/solicitudes?estado=Pendiente&buscar=sofia&page=1
+// visualizar solicitudes de cuentas (solo admin)
 const listSolicitudes = async ( req, res ) => {
     try {
         const { estado = 'Pendiente', buscar, page } = req.query;
@@ -68,7 +71,7 @@ const listSolicitudes = async ( req, res ) => {
     }
 }
 
-// GET /api/usuarios/:id/detalle  (el "ojito": registro + perfil + contactos de emergencia)
+// obtener detalle de un usuario (solo admin)
 const getDetalleUsuario = async ( req, res ) => {
     try {
         const id = req.params.id;
@@ -89,8 +92,8 @@ const getDetalleUsuario = async ( req, res ) => {
             perfilObj.tieneCertificadoEps = !!perfilObj.certificadoEps;
             perfilObj.certificadoEpsUrl = perfilObj.certificadoEps ? `/api/usuarios/${id}/certificado-eps` : null;
 
-            delete perfilObj.certificadoEps;   
-            delete perfilObj.fotoPerfil;     
+            delete perfilObj.certificadoEps;   // nunca se expone el nombre del archivo
+            delete perfilObj.fotoPerfil;       // el detalle de cuentas no muestra la foto
         }
 
         res.json({ msg: 'Detalle del usuario', data: { usuario, perfil: perfilObj, contactos } });
@@ -100,7 +103,7 @@ const getDetalleUsuario = async ( req, res ) => {
     }
 }
 
-// GET /api/usuarios/:id/certificado-eps visualizar certificado solo admin
+// descargar certificado de EPS (solo administrador)
 const descargarCertificadoEps = async ( req, res ) => {
     try {
         const perfil = await dbGetPerfilByUsuario( req.params.id );
@@ -109,6 +112,9 @@ const descargarCertificadoEps = async ( req, res ) => {
             return res.status(404).json({ msg: 'Este usuario no tiene certificado de EPS' });
         }
 
+        // Documento de salud: inline para verlo en el navegador, con nombre claro para descargarlo (el cliente lo pide con su token)
+        const dueno = await dbGetUsuario( req.params.id );
+        res.setHeader('Content-Disposition', `inline; filename="${nombreDescargaCertificado( dueno, perfil.certificadoEps )}"`);
         res.sendFile( rutaCertificado( perfil.certificadoEps ), error => {
             if( error && ! res.headersSent ) {
                 res.status(404).json({ msg: 'No se encontró el archivo del certificado' });
@@ -120,7 +126,7 @@ const descargarCertificadoEps = async ( req, res ) => {
     }
 }
 
-// PATCH /api/usuarios/solicitudes/:id/aprobar  aprobar una solicitud de cuenta
+// Aprobar solicitud de cuenta (solo admin)
 const aprobarSolicitud = async ( req, res ) => {
     try {
         const id = req.params.id;
@@ -146,6 +152,7 @@ const aprobarSolicitud = async ( req, res ) => {
             codigo: await dbGenerarCodigo( rol )
         });
 
+
         // Si el correo falla, la aprobación igual queda guardada
         let correoEnviado = true;
         try {
@@ -162,7 +169,7 @@ const aprobarSolicitud = async ( req, res ) => {
     }
 }
 
-// PATCH /api/usuarios/solicitudes/:id/rechazar rechazar una solicitud de cuenta 
+// rechazar solicitud de cuenta (solo admin)
 const rechazarSolicitud = async ( req, res ) => {
     try {
         const id = req.params.id;
@@ -195,7 +202,7 @@ const rechazarSolicitud = async ( req, res ) => {
 
 // ---------- Gestión de cuentas ----------
 
-// GET /api/usuarios?buscar=stuard&page=1  filtrar por nombre, apellido o correo
+// GET buscar cuentas (solo admin) 
 const listCuentas = async ( req, res ) => {
     try {
         const { buscar, page } = req.query;
@@ -218,7 +225,7 @@ const listCuentas = async ( req, res ) => {
     }
 }
 
-// PATCH /api/usuarios/:id/status   cambiar estado activo o inactivo (solo admin)
+// actualizar estado de la cuenta (solo admin)
 const cambiarStatus = async ( req, res ) => {
     try {
         const id = req.params.id;
@@ -244,6 +251,8 @@ const cambiarStatus = async ( req, res ) => {
 
         const data = await dbUpdateUsuario( id, { status: status } );
 
+        await notificar( id, 'cuenta', status ? 'Tu cuenta fue activada' : 'Tu cuenta fue desactivada' );
+
         res.json({ msg: status ? 'Cuenta activada' : 'Cuenta desactivada', data: sinContrasena( data ) });
 
     } catch (error) {
@@ -251,7 +260,7 @@ const cambiarStatus = async ( req, res ) => {
     }
 }
 
-// PATCH /api/usuarios/:id/rol   cambiar rol solo admin
+// cambia rol de un usuario (solo admin)
 const cambiarRol = async ( req, res ) => {
     try {
         const id = req.params.id;
@@ -271,6 +280,14 @@ const cambiarRol = async ( req, res ) => {
             return res.status(404).json({ msg: 'Usuario no encontrado' });
         }
 
+        // Nunca puede quedar el sistema sin administradores
+        if( usuario.rol === 'Administrador' && rol !== 'Administrador' ) {
+            const otros = await usuarioModel.countDocuments({ rol: 'Administrador', status: true, _id: { $ne: usuario._id } });
+            if( otros === 0 ) {
+                return res.status(409).json({ msg: 'No se puede quitar el último administrador del sistema' });
+            }
+        }
+
         if( usuario.estadoSolicitud !== 'Aprobada' ) {
             return res.status(409).json({ msg: 'Solo se puede cambiar el rol de cuentas aprobadas' });
         }
@@ -280,7 +297,12 @@ const cambiarRol = async ( req, res ) => {
         }
 
         // El código cambia con el rol: pasa de AT003 a EN001, por ejemplo
-        const data = await dbUpdateUsuario( id, { rol: rol, codigo: await dbGenerarCodigo( rol ) } );
+        // Los roles adicionales solo tienen sentido en un administrador
+        const data = await dbUpdateUsuario( id, { rol: rol, codigo: await dbGenerarCodigo( rol ), ...( rol !== 'Administrador' ? { rolesAdicionales: [] } : {} ) } );
+        await registrarAuditoria({ actor: req.userFound, accion: 'cambiar-rol', entidadId: usuario._id, cambios: [{ campo: 'rol', anterior: usuario.rol, nuevo: rol }] });
+
+        // Solo notificación interna (sin correo)
+        await notificar( id, 'cuenta', `Tu rol cambió a ${rol}` );
 
         res.json({ msg: 'Rol actualizado', data: sinContrasena( data ) });
 
@@ -290,12 +312,7 @@ const cambiarRol = async ( req, res ) => {
 }
 
 export {
-    listSolicitudes,
-    getDetalleUsuario,
-    descargarCertificadoEps,
-    aprobarSolicitud,
-    rechazarSolicitud,
-    listCuentas,
-    cambiarStatus,
-    cambiarRol
+    listSolicitudes, getDetalleUsuario, descargarCertificadoEps,
+    aprobarSolicitud, rechazarSolicitud, listCuentas,
+    cambiarStatus, cambiarRol
 }
