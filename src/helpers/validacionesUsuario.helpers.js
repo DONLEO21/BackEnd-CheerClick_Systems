@@ -9,7 +9,8 @@ export const DOCUMENTO_REGEX = /^[A-Za-z0-9-]{5,20}$/;
 
 // Política de contraseña (RF-005 / RNF-006): mínimo 8 caracteres, al menos una letra mayúscula y un número.
 // El frontend usa la MISMA regla (src/utils/contrasena.js): si se cambia aquí, se cambia allá.
-export const CONTRASENA_REGEX = /^(?=.*[A-Z])(?=.*\d).{8,}$/;
+// \p{Lu}: cualquier letra mayúscula, también con tilde o Ñ (Á, É, Ñ…), no solo A-Z.
+export const CONTRASENA_REGEX = /^(?=.*\p{Lu})(?=.*\d).{8,}$/u;
 export const MENSAJE_CONTRASENA = 'La contraseña debe tener mínimo 8 caracteres, una letra mayúscula y un número';
 
 /** Devuelve el mensaje de error si la contraseña no cumple la política, o '' si es válida. */
