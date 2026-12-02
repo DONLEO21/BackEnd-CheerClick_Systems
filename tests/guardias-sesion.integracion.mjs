@@ -68,18 +68,20 @@ r = await http(token, "GET", "/perfilusuario/me");
 paso("3c", "GET /perfilusuario → 403 CAMBIO_CLAVE_REQUERIDO (primero la contraseña)", r.status === 403 && r.body?.code === "CAMBIO_CLAVE_REQUERIDO", resumen(r));
 r = await http(token, "GET", "/auth/renovar-token");
 paso("3d", "«me» (renovar-token) sí responde (200) y trae las marcas", r.status === 200 && r.body?.data?.debeCambiarClave === true, resumen(r));
-r = await http(token, "PATCH", "/auth/cambiar-contrasena", { actual: TEMPORAL, nueva: TEMPORAL, confirmar: TEMPORAL });
-paso("4a", "La nueva contraseña no puede ser igual a la temporal (400)", r.status === 400, resumen(r));
-r = await http(token, "PATCH", "/auth/cambiar-contrasena", { actual: "otra-cosa-123", nueva: "NuevaClave456", confirmar: "NuevaClave456" });
-paso("4b", "Con la contraseña actual incorrecta (400)", r.status === 400 && r.body?.errors?.actual, resumen(r));
-r = await http(token, "PATCH", "/auth/cambiar-contrasena", { actual: TEMPORAL, nueva: "corta", confirmar: "corta" });
-paso("4c", "Contraseña de menos de 8 caracteres (400)", r.status === 400 && r.body?.errors?.nueva, resumen(r));
-r = await http(token, "PATCH", "/auth/cambiar-contrasena", { actual: TEMPORAL, nueva: "NuevaClave456", confirmar: "Distinta456" });
-paso("4d", "Confirmación distinta (400)", r.status === 400 && r.body?.errors?.confirmar, resumen(r));
+// Cuerpo de /auth/cambiar-contrasena con los nombres actuales del API
+const cambio = (contrasenaActual, contrasena, confirmarContrasena = contrasena) => ({ contrasenaActual, contrasena, confirmarContrasena });
+r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio(TEMPORAL, TEMPORAL));
+paso("4a", "La nueva contraseña no puede ser igual a la temporal (400)", r.status === 400 && r.body?.errors?.contrasena, resumen(r));
+r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio("otra-cosa-123", "NuevaClave456"));
+paso("4b", "Con la contraseña actual incorrecta (400)", r.status === 400 && r.body?.errors?.contrasenaActual, resumen(r));
+r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio(TEMPORAL, "corta"));
+paso("4c", "Contraseña de menos de 8 caracteres (400)", r.status === 400 && r.body?.errors?.contrasena, resumen(r));
+r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio(TEMPORAL, "NuevaClave456", "Distinta456"));
+paso("4d", "Confirmación distinta (400)", r.status === 400 && r.body?.errors?.confirmarContrasena, resumen(r));
 
 const tokenViejo = token;
 await dormir(1200); // los tokens llevan la hora en segundos: se espera para que el viejo quede estrictamente antes del cambio
-r = await http(token, "PATCH", "/auth/cambiar-contrasena", { actual: TEMPORAL, nueva: "NuevaClave456", confirmar: "NuevaClave456" });
+r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio(TEMPORAL, "NuevaClave456"));
 paso(5, "Cambio correcto (200): debeCambiarClave pasa a false y entrega un token nuevo", r.status === 200 && r.body?.data?.debeCambiarClave === false && !!r.body?.token && !("contrasena" in r.body.data), resumen(r));
 token = r.body?.token;
 r = await http(tokenViejo, "GET", "/auth/renovar-token");
