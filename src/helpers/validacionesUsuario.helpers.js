@@ -7,6 +7,15 @@ export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const TELEFONO_REGEX = /^[0-9+\s()-]{7,15}$/;
 export const DOCUMENTO_REGEX = /^[A-Za-z0-9-]{5,20}$/;
 
+// Política de contraseña (RF-005 / RNF-006): mínimo 8 caracteres, al menos una letra mayúscula y un número.
+// El frontend usa la MISMA regla (src/utils/contrasena.js): si se cambia aquí, se cambia allá.
+export const CONTRASENA_REGEX = /^(?=.*[A-Z])(?=.*\d).{8,}$/;
+export const MENSAJE_CONTRASENA = 'La contraseña debe tener mínimo 8 caracteres, una letra mayúscula y un número';
+
+/** Devuelve el mensaje de error si la contraseña no cumple la política, o '' si es válida. */
+export const validarContrasena = (contrasena) =>
+    typeof contrasena === 'string' && CONTRASENA_REGEX.test(contrasena) ? '' : MENSAJE_CONTRASENA;
+
 export const TIPOS_DOCUMENTO = perfilUsuarioModel.schema.path('tipoDocumento').enumValues;
 export const GENEROS = perfilUsuarioModel.schema.path('genero').enumValues;
 export const EPS = perfilUsuarioModel.schema.path('eps').enumValues;

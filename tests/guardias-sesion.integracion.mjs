@@ -76,6 +76,10 @@ r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio("otra-cosa-123
 paso("4b", "Con la contraseña actual incorrecta (400)", r.status === 400 && r.body?.errors?.contrasenaActual, resumen(r));
 r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio(TEMPORAL, "corta"));
 paso("4c", "Contraseña de menos de 8 caracteres (400)", r.status === 400 && r.body?.errors?.contrasena, resumen(r));
+r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio(TEMPORAL, "sinmayuscula456"));
+paso("4c2", "Contraseña sin letra mayúscula (400)", r.status === 400 && r.body?.errors?.contrasena, resumen(r));
+r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio(TEMPORAL, "SinNumeroAqui"));
+paso("4c3", "Contraseña sin número (400)", r.status === 400 && r.body?.errors?.contrasena, resumen(r));
 r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio(TEMPORAL, "NuevaClave456", "Distinta456"));
 paso("4d", "Confirmación distinta (400)", r.status === 400 && r.body?.errors?.confirmarContrasena, resumen(r));
 

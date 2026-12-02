@@ -3,7 +3,7 @@ import { verifyPassword, generarPassword } from "../helpers/bcrypt.helpers.js";
 import { dbGetUserByEmail, dbGetUserForReset, dbUpdateUsuario, dbCreateUsuario, dbFindUserByEmail, dbValidarNivelYPlan, dbGetUsuarioConContrasena } from "../services/usuarios.services.js";
 import { generateToken } from "../helpers/jwt.helpers.js";
 import { rolesDe } from "../helpers/roles.helpers.js";
-import { EMAIL_REGEX } from "../helpers/validacionesUsuario.helpers.js";
+import { EMAIL_REGEX, validarContrasena } from "../helpers/validacionesUsuario.helpers.js";
 import { sendResetCodeEmail, sendContrasenaCambiadaEmail } from "../services/email.services.js";
 import { notificar } from "../services/notificaciones.services.js";
 import usuarioModel from "../models/usuarios.model.js";
@@ -23,9 +23,8 @@ const registrarUsuario = async (req, res) => {
     if (!email) errors.email = 'El correo es obligatorio';
     else if (!EMAIL_REGEX.test(email)) errors.email = 'El correo no es válido';
 
-    if (!contrasena || contrasena.length < 8) {
-      errors.contrasena = 'La contraseña debe tener mínimo 8 caracteres';
-    }
+    const errorContrasena = validarContrasena(contrasena);
+    if (errorContrasena) errors.contrasena = errorContrasena;
 
     // Nivel y plan: obligatorios, existentes y activos
     Object.assign(errors, await dbValidarNivelYPlan({ nivel, planAsociado }) ?? {});
@@ -296,10 +295,9 @@ const restablecerContrasena = async (req, res) => {
     const { contrasena, confirmarContrasena } = req.body;
 
     // Validar las contraseñas antes de tocar el código
-    if (!contrasena || contrasena.length < 8) {
-      return res
-        .status(400)
-        .json({ msg: "La contraseña debe tener mínimo 8 caracteres" });
+    const errorContrasena = validarContrasena(contrasena);
+    if (errorContrasena) {
+      return res.status(400).json({ msg: errorContrasena });
     }
 
     if (contrasena !== confirmarContrasena) {
@@ -347,8 +345,9 @@ const cambiarContrasena = async (req, res) => {
 
     const errors = {};
     if (!contrasenaActual) errors.contrasenaActual = "Escribe tu contraseña actual";
-    if (!contrasena || contrasena.length < 8) {
-      errors.contrasena = "La contraseña debe tener mínimo 8 caracteres";
+    const errorContrasena = validarContrasena(contrasena);
+    if (errorContrasena) {
+      errors.contrasena = errorContrasena;
     } else if (contrasena !== confirmarContrasena) {
       errors.confirmarContrasena = "Las contraseñas no coinciden";
     }

@@ -1,5 +1,6 @@
 import { dbCreateUsuario, dbGetUsuario, dbUpdateUsuario, dbFindUserByEmail, dbGenerarCodigo, dbValidarNivelYPlan, REQUISITOS_ROL, PREFIJOS } from "../services/usuarios.services.js";
 import { generarPassword } from "../helpers/bcrypt.helpers.js";
+import { validarContrasena } from "../helpers/validacionesUsuario.helpers.js";
 import { sendCorreoCambiadoEmail, sendCambioCuentaEmail, sendCuentaCreadaEmail } from "../services/email.services.js";
 import { notificar } from "../services/notificaciones.services.js";
 import { asegurarMensualidadActual } from "../services/generacionMensualidades.services.js";
@@ -50,8 +51,9 @@ const createUsuario = async (req, res) => {
         delete usuario.debeCambiarClave;
         delete usuario.claveCambiadaEn;
 
-        if (!usuario.contrasena || usuario.contrasena.length < 8) {
-            return res.status(400).json({ errors: { contrasena: 'La contraseña debe tener mínimo 8 caracteres' } });
+        const errorContrasena = validarContrasena(usuario.contrasena);
+        if (errorContrasena) {
+            return res.status(400).json({ errors: { contrasena: errorContrasena } });
         }
 
         // Nivel y plan según el rol (lo que no se exige, si viene, se valida igual)
