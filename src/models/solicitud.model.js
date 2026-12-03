@@ -10,7 +10,7 @@ const solicitudeSchema = new Schema(
     },
     condicion: {
       type: String,
-      enum: ["Pendiente", "Aprobado", "Entregado", "Cancelado", "Rechazado"],
+      enum: ["Pendiente", "Aprobado", "Listo para entregar", "Entregado", "Cancelado", "Rechazado"],
       default: "Pendiente",
     },
     motivoRechazo: {

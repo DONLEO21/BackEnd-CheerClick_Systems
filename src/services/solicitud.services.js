@@ -6,11 +6,13 @@ import ResenaModel from "../models/resena.model.js";
 import { errorHttp } from "../helpers/errores.helpers.js";
 import PagosModel from "../models/pagos.model.js";
 import { dbCrearPagoPedido, avisarPedidoEfectivo, dbConfirmarPagoEfectivoPedido } from "./solicitudPago.services.js";
+import { notificar } from "./notificaciones.services.js";
 
 // Quién puede pasar una solicitud de qué estado a cuál
+// el admin deja el pedido listo y solo el atleta lo marca como recibido
 const TRANSICIONES = {
-    Atleta: { Pendiente: ['Cancelado'], Aprobado: ['Entregado'] },
-    Administrador: { Pendiente: ['Aprobado', 'Rechazado'], Aprobado: ['Entregado'] },
+    Atleta: { Pendiente: ['Cancelado'], 'Listo para entregar': ['Entregado'] },
+    Administrador: { Pendiente: ['Aprobado', 'Rechazado'], Aprobado: ['Listo para entregar'] },
 };
 
 // Une ítems repetidos (mismo implemento/grupo/talla) porque hay índice único
@@ -148,6 +150,11 @@ const dbUpdateSolicitud = async (id, usuario, { condicion, motivoRechazo } = {})
     if (!actualizada) throw errorHttp(409, 'La solicitud cambió de estado, recarga e intenta de nuevo');
 
     if (condicion === 'Entregado') await dbConfirmarPagoEfectivoPedido(solicitud.pago);
+
+    if (condicion === 'Listo para entregar') {
+        await notificar(solicitud.usuario, 'pedido', `Tu pedido ${actualizada.codigo ?? ''} ya está listo, puedes reclamarlo en el club`.replace('  ', ' '),
+            { titulo: 'Pedido listo para reclamar', enlace: '/atleta/implementos' });
+    }
 
     if (condicion === 'Cancelado' || condicion === 'Rechazado') {
         await devolverStock(await SolicitudImplementosModel.find({ solicitud: id }));
