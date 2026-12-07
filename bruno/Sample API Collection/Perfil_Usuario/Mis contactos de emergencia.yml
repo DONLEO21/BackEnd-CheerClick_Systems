@@ -6,6 +6,30 @@ info:
 http:
   method: PUT
   url: http://localhost:3000/api/perfilusuario/me/contactos
+  headers:
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |
+      {
+        "contactos": [
+          {
+            "nombre": "Paola",
+            "apellido": "Herrera",
+            "telefono": "3200000010",
+            "parentesco": "Madre",
+            "principal": true
+          },
+          {
+            "nombre": "Ricardo",
+            "apellido": "Díaz",
+            "telefono": "3300000010",
+            "parentesco": "Padre",
+            "principal": false
+          }
+        ]
+      }
   auth: inherit
 
 settings:

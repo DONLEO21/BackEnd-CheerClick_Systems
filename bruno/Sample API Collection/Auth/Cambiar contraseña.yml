@@ -6,13 +6,16 @@ info:
 http:
   method: PATCH
   url: http://localhost:3000/api/auth/cambiar-contrasena
+  headers:
+    - name: X-Token
+      value: "{{token}}"
   body:
     type: json
     data: |-
       {
-        "contrasenaActual": "Temporal123",
-        "contrasena": "NuevaClave123",
-        "confirmarContrasena": "NuevaClave123"
+        "contrasenaActual": "Da123456",
+        "contrasena": "Da1234567",
+        "confirmarContrasena": "Da1234567"
       }
   auth: inherit
 
