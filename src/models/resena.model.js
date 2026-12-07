@@ -19,7 +19,11 @@ const resenaSchema = new Schema(
       type: Schema.Types.ObjectId,
       ref: "solicitud",
       required: [true, "La solicitud es obligatoria"],
-      unique: true,
+    },
+    // producto que se califica (las reseñas antiguas no lo tienen, eran de todo el pedido)
+    implemento: {
+      type: Schema.Types.ObjectId,
+      ref: "implemento",
     },
   },
   {
@@ -27,6 +31,9 @@ const resenaSchema = new Schema(
     versionKey: false,
   },
 );
+
+// una reseña por producto de cada pedido
+resenaSchema.index({ solicitud: 1, implemento: 1 }, { unique: true });
 
 // Código visible consecutivo RS001, RS002… (el _id interno se conserva para las relaciones)
 resenaSchema.plugin(pluginCodigo, 'RS');

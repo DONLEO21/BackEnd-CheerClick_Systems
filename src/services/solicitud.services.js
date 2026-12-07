@@ -43,7 +43,7 @@ const devolverStock = async (lineas) => {
     ));
 };
 
-// Lista con usuario (sin contraseña), ítems, total y si ya tiene reseña
+// Lista con usuario (sin contraseña), ítems (y si cada uno ya tiene reseña) y total
 const dbGetSolicitud = async (filtro = {}) => {
     const solicitudes = await SolicitudModel.find(filtro)
         .populate('usuario', 'nombre apellido')   // TODO(nivel del atleta): agregar el campo aquí cuando se realice el merge
@@ -54,17 +54,22 @@ const dbGetSolicitud = async (filtro = {}) => {
     const ids = solicitudes.map((s) => s._id);
     const [lineas, resenas] = await Promise.all([
         SolicitudImplementosModel.find({ solicitud: { $in: ids } }).populate('implemento', 'nombre imagen codigo').lean(),
-        ResenaModel.find({ solicitud: { $in: ids } }).select('solicitud').lean(),
+        ResenaModel.find({ solicitud: { $in: ids } }).select('solicitud implemento').lean(),
     ]);
-    const conResena = new Set(resenas.map((r) => String(r.solicitud)));
+    // las reseñas antiguas eran de todo el pedido y no tienen implemento
+    const conResena = new Set(resenas.map((r) => `${r.solicitud}-${r.implemento ?? 'todo'}`));
 
     return solicitudes.map((s) => {
-        const items = lineas.filter((l) => String(l.solicitud) === String(s._id));
+        const items = lineas
+            .filter((l) => String(l.solicitud) === String(s._id))
+            .map((l) => ({
+                ...l,
+                tieneResena: conResena.has(`${s._id}-todo`) || conResena.has(`${s._id}-${l.implemento?._id}`),
+            }));
         return {
             ...s,
             items,
             total: items.reduce((suma, l) => suma + l.cantidad * l.precioUnitario, 0),
-            tieneResena: conResena.has(String(s._id)),
         };
     });
 };

@@ -1,5 +1,14 @@
 import AsistenciaModel from "../models/asistencia.model.js";
 import metodoPagoModel from "../models/metodoPago.model.js";
+import ResenaModel from "../models/resena.model.js";
+
+// quita el indice que solo dejaba una reseña por pedido
+export const migrarIndicesResena = async () => {
+    const indices = await ResenaModel.collection.indexes().catch(() => []);
+    const viejo = indices.find((i) => i.unique && i.key?.solicitud === 1 && !i.key?.implemento);
+    if (viejo) await ResenaModel.collection.dropIndex(viejo.name);
+    await ResenaModel.createIndexes();
+};
 
 /**
  * Índices de la colección "asistencias" (idempotente; no borra ni modifica documentos).

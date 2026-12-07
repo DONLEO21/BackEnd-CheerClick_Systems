@@ -7,6 +7,7 @@ import { errorHttp } from "../helpers/errores.helpers.js";
 const dbGetResena = async (filtro = {}) => {
     const resenas = await ResenaModel.find(filtro)
         .populate({ path: 'solicitud', select: 'usuario codigo', populate: { path: 'usuario', select: 'nombre apellido' } })
+        .populate('implemento', 'nombre')
         .sort({ createdAt: -1 })
         .lean();
 
@@ -20,15 +21,17 @@ const dbGetResena = async (filtro = {}) => {
         return {
             ...r,
             atleta: u ? `${u.nombre} ${u.apellido}` : null,
-            implementos: lineas
-                .filter((l) => String(l.solicitud) === String(r.solicitud?._id))
-                .map((l) => l.implemento?.nombre)
-                .filter(Boolean),
+            implementos: r.implemento
+                ? [r.implemento.nombre]
+                : [...new Set(lineas
+                    .filter((l) => String(l.solicitud) === String(r.solicitud?._id))
+                    .map((l) => l.implemento?.nombre)
+                    .filter(Boolean))],
         };
     });
 };
 
-const dbCreateResena = async (usuarioId, { solicitud: solicitudId, estrella, comentario }) => {
+const dbCreateResena = async (usuarioId, { solicitud: solicitudId, implemento, estrella, comentario }) => {
     const solicitud = await SolicitudModel.findById(solicitudId);
     if (!solicitud) throw errorHttp(404, 'La solicitud no existe');
     if (String(solicitud.usuario) !== String(usuarioId))
@@ -36,7 +39,13 @@ const dbCreateResena = async (usuarioId, { solicitud: solicitudId, estrella, com
     if (solicitud.condicion !== 'Entregado')
         throw errorHttp(400, 'Solo puedes reseñar pedidos que ya recibiste');
 
-    return await ResenaModel.create({ solicitud: solicitud._id, estrella, comentario });
+    if (!implemento) throw errorHttp(400, 'El implemento es obligatorio');
+    if (!(await SolicitudImplementosModel.exists({ solicitud: solicitud._id, implemento })))
+        throw errorHttp(400, 'Ese implemento no está en el pedido');
+    if (await ResenaModel.exists({ solicitud: solicitud._id, $or: [{ implemento }, { implemento: null }] }))
+        throw errorHttp(409, 'Ya calificaste este producto');
+
+    return await ResenaModel.create({ solicitud: solicitud._id, implemento, estrella, comentario });
 };
 
 const dbUpdateResena = async (id, usuarioId, { estrella, comentario }) => {

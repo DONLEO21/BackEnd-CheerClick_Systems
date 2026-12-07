@@ -12,6 +12,17 @@ const dbGetImplemento = async (filtro = {}) => {
         { $lookup: { from: ImplementoTallaModel.collection.name, localField: '_id', foreignField: 'implemento', as: 'tallas' } },
         { $lookup: { from: SolicitudImplementosModel.collection.name, localField: '_id', foreignField: 'implemento', as: 'lineas' } },
         { $lookup: { from: ResenaModel.collection.name, localField: 'lineas.solicitud', foreignField: 'solicitud', as: 'resenasDocs' } },
+        // solo las reseñas de este producto (las antiguas no tienen implemento y cuentan para todo el pedido)
+        {
+            $addFields: {
+                resenasDocs: {
+                    $filter: {
+                        input: '$resenasDocs',
+                        cond: { $in: [{ $ifNull: ['$$this.implemento', '$_id'] }, ['$_id']] },
+                    },
+                },
+            }
+        },
         {
             $addFields: {
                 cantidad: { $sum: '$tallas.stock' },
