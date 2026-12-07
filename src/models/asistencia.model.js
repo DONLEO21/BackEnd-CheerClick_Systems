@@ -38,6 +38,17 @@ const asistenciaSchema = new Schema(
       ref: "Horario",
       default: null,
     },
+    // quien tomo la lista y quien hizo el ultimo cambio
+    registradoPor: {
+      type: Schema.Types.ObjectId,
+      ref: "usuario",
+      default: null,
+    },
+    modificadoPor: {
+      type: Schema.Types.ObjectId,
+      ref: "usuario",
+      default: null,
+    },
   },
   {
     timestamps: true,
