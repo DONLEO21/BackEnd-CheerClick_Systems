@@ -1,14 +1,23 @@
 import mongoose from "mongoose";
 import RendimientoModel from "../models/rendimiento.models.js";
 import AsistenciaModel from "../models/asistencia.model.js";
-//import HabilidadesModel from "../models/habilidades.model.js";
-import { dbGetUsuario } from "./usuarios.services.js";
+import HabilidadesModel from "../models/habilidades.model.js";
+import NotaModel from "../models/nota.model.js";
+import usuarioModel from "../models/usuarios.model.js";
+import perfilUsuarioModel from "../models/perfilUsuario.model.js";
 import { validarAccesoAtleta, validarAccesoNivel } from "../helpers/acceso.helpers.js";
 import { errorHttp } from "../helpers/errores.helpers.js";
-import { esFechaISO, fechaADate, hoyISO } from "../helpers/fecha.helpers.js";
+import { calcularEdad, esFechaISO, fechaADate, hoyISO } from "../helpers/fecha.helpers.js";
+import { esDiaDeSesion } from "../helpers/sesiones.helpers.js";
+import { reservarCodigos } from "../helpers/consecutivo.helpers.js";
+
+const MAX_NOTA = 250;
 
 // Estado actual = la última evaluación de cada habilidad por atleta
+// Si la evaluación no trae `usuario` (documentos antiguos) se toma de su asistencia.
 const ultimaCalificacion = (match = {}) => [
+    { $lookup: { from: AsistenciaModel.collection.name, localField: 'asistencia', foreignField: '_id', as: '_asis' } },
+    { $addFields: { usuario: { $ifNull: ['$usuario', { $arrayElemAt: ['$_asis.usuario', 0] }] } } },
     { $match: match },
     { $sort: { fecha: -1, createdAt: -1 } },
     {
@@ -37,7 +46,7 @@ const dbGetRendimiento = async (query = {}, restriccion = {}) => {
 const dbGetRendimientoAtleta = async (atletaId) => {
     if (!mongoose.isValidObjectId(atletaId)) throw errorHttp(400, 'ID de atleta inválido');
 
-    const [habilidades, ultimas, notas] = await Promise.all([
+    const [habilidades, ultimas] = await Promise.all([
         HabilidadesModel.find({ estado: 'Activo' }).populate('tipoHabilidad').lean(),
         RendimientoModel.aggregate(ultimaCalificacion({ usuario: new mongoose.Types.ObjectId(String(atletaId)) })),
     ]);
@@ -73,25 +82,55 @@ const dbGetRendimientoAtleta = async (atletaId) => {
     };
 };
 
-// Lista de atletas con su % de rendimiento (tabla del admin). 
+// Listado de rendimiento: TODOS los atletas activos (equivalente a un LEFT JOIN atletas -> rendimiento).
+// Los atletas sin ninguna evaluación se devuelven con `rendimiento: null` (el frontend los muestra como
+// "Sin rendimiento registrado"). `nivel` puede ser un id o un filtro Mongo ({ $in: [...] }) para el entrenador.
 const dbGetResumenRendimiento = async (nivel) => {
-    const atletas = await dbGetUsuario(nivel);
+    const filtro = { rol: 'Atleta', status: true, estadoSolicitud: 'Aprobada' };
+    if (nivel) filtro.nivel = nivel;
+
+    const atletas = await usuarioModel
+        .find(filtro)
+        .select('nombre apellido codigo nivel')
+        .populate('nivel', 'nombre')
+        .sort({ apellido: 1, nombre: 1 })
+        .lean();
+    if (atletas.length === 0) return [];
+
+    const ids = atletas.map((a) => a._id);
     const activas = await HabilidadesModel.distinct('_id', { estado: 'Activo' });
 
-    const completadas = await RendimientoModel.aggregate([
-        ...ultimaCalificacion({ habilidad: { $in: activas } }),
-        { $match: { calificacion: true } },
-        { $group: { _id: '$_id.usuario', completadas: { $sum: 1 } } },
+    // Edad: se calcula aquí a partir de la fecha de nacimiento del perfil (null si el atleta aún no la registró)
+    const perfiles = await perfilUsuarioModel.find({ perteneceA: { $in: ids } }).select('perteneceA fechaNacimiento').lean();
+    const nacimientoPorUsuario = new Map(perfiles.map((p) => [String(p.perteneceA), p.fechaNacimiento]));
+
+    // Última calificación por atleta y habilidad (solo habilidades activas)
+    const ultimas = await RendimientoModel.aggregate([
+        ...ultimaCalificacion({ usuario: { $in: ids }, habilidad: { $in: activas } }),
+        {
+            $group: {
+                _id: '$_id.usuario',
+                evaluadas: { $sum: 1 },
+                completadas: { $sum: { $cond: ['$calificacion', 1, 0] } },
+                ultimaFecha: { $max: '$fecha' },
+            },
+        },
     ]);
-    const porUsuario = new Map(completadas.map((c) => [String(c._id), c.completadas]));
+    const porUsuario = new Map(ultimas.map((u) => [String(u._id), u]));
 
     return atletas.map((a) => {
-        const hechas = porUsuario.get(String(a._id)) ?? 0;
+        const u = porUsuario.get(String(a._id));
         return {
             ...a,
-            completadas: hechas,
-            total: activas.length,
-            rendimiento: activas.length ? Math.round((hechas / activas.length) * 100) : 0,
+            edad: calcularEdad(nacimientoPorUsuario.get(String(a._id))),
+            rendimiento: u
+                ? {
+                    completadas: u.completadas,
+                    total: activas.length,
+                    porcentaje: activas.length ? Math.round((u.completadas / activas.length) * 100) : 0,
+                    ultimaFecha: u.ultimaFecha,
+                }
+                : null,
         };
     });
 };
@@ -104,8 +143,20 @@ const dbGuardarRendimientoAtleta = async (usuarioSesion, atletaId, { fecha, habi
     const lista = Array.isArray(habilidades) ? habilidades : [];
     const texto = nota?.trim() ?? '';
     if (lista.length === 0 && !texto) throw errorHttp(400, 'No hay cambios para guardar');
+    if (texto.length > MAX_NOTA) throw errorHttp(400, `La nota no puede superar los ${MAX_NOTA} caracteres`);
 
     await validarAccesoAtleta(usuarioSesion, atletaId);
+
+    // La fecha debe ser un día de sesión del nivel del atleta y no futura. Un rendimiento antiguo (ya existe uno
+    // en esa fecha) se puede seguir editando aunque su fecha ya no cumpla la regla.
+    if (fecha > hoyISO()) throw errorHttp(400, 'No se puede registrar rendimiento de una fecha futura');
+    const atleta = await usuarioModel.findById(atletaId).select('nivel').lean();
+    if (atleta?.nivel) {
+        const yaExiste = await RendimientoModel.exists({ usuario: atletaId, fecha: fechaADate(fecha) });
+        if (!yaExiste && !(await esDiaDeSesion(atleta.nivel, fecha))) {
+            throw errorHttp(400, `El ${fecha} no es un día de sesión del nivel de este atleta. Elige uno de los días de entrenamiento.`);
+        }
+    }
 
     if (lista.length > 0) {
         // La evaluación se relaciona con la asistencia de ese día
@@ -127,6 +178,14 @@ const dbGuardarRendimientoAtleta = async (usuarioSesion, atletaId, { fecha, habi
             throw errorHttp(400, 'Hay habilidades que no existen o están inactivas');
         }
 
+        // bulkWrite + upsert NO ejecuta los hooks de save: el código (RD001…) de los registros NUEVOS se reserva aquí
+        // (una sola reserva atómica) y se escribe con $setOnInsert; los que ya existen conservan el suyo.
+        const existentes = new Set((await RendimientoModel.find({ asistencia: asistencia._id, habilidad: { $in: ids } }).select('habilidad').lean())
+            .map((r) => String(r.habilidad)));
+        const nuevos = lista.filter((h) => !existentes.has(String(h.habilidad)));
+        const codigos = new Map(nuevos.map((h, i) => [String(h.habilidad), null]));
+        (await reservarCodigos('RD', nuevos.length)).forEach((c, i) => codigos.set(String(nuevos[i].habilidad), c));
+
         await RendimientoModel.bulkWrite(lista.map((h) => ({
             updateOne: {
                 filter: { asistencia: asistencia._id, habilidad: h.habilidad },
@@ -137,6 +196,7 @@ const dbGuardarRendimientoAtleta = async (usuarioSesion, atletaId, { fecha, habi
                         observaciones: h.observaciones?.trim() || null,
                         fecha: fechaADate(fecha),
                     },
+                    ...(codigos.get(String(h.habilidad)) ? { $setOnInsert: { codigo: codigos.get(String(h.habilidad)) } } : {}),
                 },
                 upsert: true,
             },

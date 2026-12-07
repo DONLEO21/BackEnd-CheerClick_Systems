@@ -1,6 +1,7 @@
-import { dbCreateUsuario, dbGetUsuario, dbUpdateUsuario, dbFindUserByEmail, dbGenerarCodigo, PREFIJOS } from "../services/usuarios.services.js";
+import { dbCreateUsuario, dbGetUsuario, dbUpdateUsuario, dbFindUserByEmail, dbGenerarCodigo, dbValidarNivelYPlan, REQUISITOS_ROL, PREFIJOS } from "../services/usuarios.services.js";
 import { generarPassword } from "../helpers/bcrypt.helpers.js";
-import { sendCorreoCambiadoEmail } from "../services/email.services.js";
+import { sendCorreoCambiadoEmail, sendCambioCuentaEmail } from "../services/email.services.js";
+import { notificar } from "../services/notificaciones.services.js";
 
 const responderError = (res, error, msg) => {
     console.error(error);
@@ -19,12 +20,6 @@ const responderError = (res, error, msg) => {
     res.status(500).json({ msg });
 }
 
-const esAdmin = (req) => req.userFound.rol === 'Administrador';
-
-// Solo el propio usuario o un administrador
-const esDuenoOAdmin = (req, idUsuario) =>
-    esAdmin(req) || String(idUsuario) === String(req.userFound._id);
-
 // Nunca devuelve el hash
 const sinContrasena = (doc) => {
     const obj = doc.toObject();
@@ -32,27 +27,7 @@ const sinContrasena = (doc) => {
     return obj;
 }
 
-const getUsuario = async (req, res) => {
-    try {
-        if (!esDuenoOAdmin(req, req.params.id)) {
-            return res.status(403).json({ msg: 'No tienes permiso sobre este usuario' });
-        }
-
-        const data = await dbGetUsuario(req.params.id);
-
-        // Una cuenta inhabilitada solo la ve el admin
-        if (!data || (!data.status && !esAdmin(req))) {
-            return res.status(404).json({ msg: 'Usuario no encontrado' });
-        }
-
-        res.json({ msg: 'Obtiene un usuario', data: sinContrasena(data) });
-    }
-    catch (error) {
-        responderError(res, error, 'No se puede obtener el usuario por ID');
-    }
-}
-
-// Creación por el administrador: nace aprobada, activa y con código
+// Crear ub usuario por el admin
 const createUsuario = async (req, res) => {
     try {
         const usuario = req.body;
@@ -62,6 +37,7 @@ const createUsuario = async (req, res) => {
             return res.status(400).json({ errors: { rol: 'Rol no válido' } });
         }
         usuario.rol = usuario.rol || 'Atleta';
+        //usuario.nivel // TODO: Obtener el ID del Nivel para asignarlo aqui
 
         usuario.createdBy = req.userFound._id;
         usuario.status = true;
@@ -70,10 +46,16 @@ const createUsuario = async (req, res) => {
         delete usuario.resetCodeHash;
         delete usuario.resetCodeExpires;
         delete usuario.resetAttempts;
+        delete usuario.debeCambiarClave;
+        delete usuario.claveCambiadaEn;
 
         if (!usuario.contrasena || usuario.contrasena.length < 8) {
             return res.status(400).json({ errors: { contrasena: 'La contraseña debe tener mínimo 8 caracteres' } });
         }
+
+        // Nivel y plan según el rol (lo que no se exige, si viene, se valida igual)
+        const errorsNP = await dbValidarNivelYPlan(usuario, REQUISITOS_ROL[usuario.rol]);
+        if (errorsNP) return res.status(400).json({ errors: errorsNP });
 
         if (usuario.email) usuario.email = String(usuario.email).trim().toLowerCase();
 
@@ -83,9 +65,17 @@ const createUsuario = async (req, res) => {
         }
 
         usuario.contrasena = generarPassword(usuario.contrasena);
+        usuario.debeCambiarClave = true;   // contraseña asignada por el administrador: el usuario debe cambiarla al entrar
         usuario.codigo = await dbGenerarCodigo(usuario.rol);
 
+        // «También actúa como entrenador»: solo en administradores (los datos de edad se validan en la edición de perfil)
+        const tambienEntrenador = usuario.tambienEntrenador === true && usuario.rol === 'Administrador';
+        delete usuario.tambienEntrenador;
+        delete usuario.rolesAdicionales;
+        if (tambienEntrenador) usuario.rolesAdicionales = ['Entrenador'];
+
         const nuevo = await dbCreateUsuario(usuario);
+
 
         res.status(201).json({ msg: 'Registra usuario', data: sinContrasena(nuevo) });
     }
@@ -94,35 +84,29 @@ const createUsuario = async (req, res) => {
     }
 }
 
+// actualizar un usuario por el admin
 const updateUsuario = async (req, res) => {
     try {
         const id = req.params.id;
         const inputData = req.body;
 
-        if (!esDuenoOAdmin(req, id)) {
-            return res.status(403).json({ msg: 'No tienes permiso sobre este usuario' });
-        }
-
         const actual = await dbGetUsuario(id);
-        if (!actual || (!actual.status && !esAdmin(req))) {
+        if (!actual) {
             return res.status(404).json({ msg: 'Usuario no encontrado' });
         }
 
         // Campos que nunca se cambian desde aquí
+        delete inputData.contrasena;
+        delete inputData.debeCambiarClave;
+        delete inputData.claveCambiadaEn;
         delete inputData.createdBy;
         delete inputData.resetCodeHash;
         delete inputData.resetCodeExpires;
         delete inputData.resetAttempts;
         delete inputData.codigo;
         delete inputData.estadoSolicitud;
-        delete inputData.rol;      
-        delete inputData.status;    
-
-        // Nivel y plan solo los asigna el admin
-        if (!esAdmin(req)) {
-            delete inputData.nivel;
-            delete inputData.planAsociado;
-        }
+        delete inputData.rol;
+        delete inputData.status;
 
         // Correo: en minúscula y sin repetir
         if (inputData.email) {
@@ -136,25 +120,41 @@ const updateUsuario = async (req, res) => {
             }
         }
 
-        // Contraseña: solo la cambia su dueño
-        if (inputData.contrasena) {
-            if (String(id) !== String(req.userFound._id)) {
-                return res.status(403).json({ msg: 'Solo el dueño de la cuenta puede cambiar su contraseña' });
-            }
-            if (inputData.contrasena.length < 8) {
-                return res.status(400).json({ errors: { contrasena: 'La contraseña debe tener mínimo 8 caracteres' } });
-            }
-            inputData.contrasena = generarPassword(inputData.contrasena);
+        // Si el admin cambia nivel o plan, se validan igual
+        if (inputData.nivel !== undefined || inputData.planAsociado !== undefined) {
+            const errorsNP = await dbValidarNivelYPlan(
+                { nivel: inputData.nivel ?? actual.nivel, planAsociado: inputData.planAsociado ?? actual.planAsociado },
+                REQUISITOS_ROL[actual.rol]
+            );
+            if (errorsNP) return res.status(400).json({ errors: errorsNP });
         }
 
         const data = await dbUpdateUsuario(id, inputData);
 
+        const correoCambio = inputData.email && inputData.email !== actual.email;
+
         // Avisar al correo anterior (si falla, el cambio igual queda guardado)
-        if (inputData.email && inputData.email !== actual.email) {
+        if (correoCambio) {
             try {
                 await sendCorreoCambiadoEmail(actual.email, actual.nombre, inputData.email);
             } catch (error) {
                 console.error(error);
+            }
+            await notificar(id, 'seguridad', 'El correo de tu cuenta fue cambiado');
+        }
+
+        // El usuario se entera de los demás cambios hechos por el administrador
+        const campos = Object.keys(inputData).filter(c => c !== 'email').join(', ');
+        if (campos) {
+            const mensaje = `El administrador actualizó tus datos: ${campos}`;
+            await notificar(id, 'perfil', mensaje);
+
+            if (actual.preferencias?.correos !== false) {
+                try {
+                    await sendCambioCuentaEmail(correoCambio ? inputData.email : actual.email, actual.nombre, `${mensaje}.`);
+                } catch (error) {
+                    console.error(error);
+                }
             }
         }
 
@@ -165,4 +165,4 @@ const updateUsuario = async (req, res) => {
     }
 }
 
-export { getUsuario, createUsuario, updateUsuario }
+export { createUsuario, updateUsuario }
