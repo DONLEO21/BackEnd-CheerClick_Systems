@@ -111,7 +111,8 @@ paso("7b", "El guardia de perfil NO aplica a administradores (no responde PERFIL
 
 // El atleta completa su perfil (se escribe directo: la subida del certificado se prueba desde la interfaz)
 await db.collection("perfilusuarios").insertOne({ tipoDocumento: "Cédula de Ciudadanía", numDocumento: `${PREFIJO}-2`, genero: "Femenino", telefono: "3001112233", eps: "SURA", certificadoEps: "uploads/certificado.pdf", fechaNacimiento: new Date("2010-05-10T00:00:00Z"), perteneceA: new mongoose.Types.ObjectId(idNuevo), status: true, createdAt: new Date(), updatedAt: new Date() });
-await db.collection("contactoemergencias").insertOne({ nombre: "Madre", apellido: "Prueba", telefono: "3001112233", parentesco: "Madre", createdBy: new mongoose.Types.ObjectId(idNuevo), status: true, createdAt: new Date(), updatedAt: new Date() });
+// Una cuenta nueva de atleta necesita sus 2 contactos
+await db.collection("contactoemergencias").insertMany(["Madre", "Padre"].map((p) => ({ nombre: p, apellido: "Prueba", telefono: "3001112233", parentesco: p, createdBy: new mongoose.Types.ObjectId(idNuevo), status: true, createdAt: new Date(), updatedAt: new Date() })));
 r = await http(token, "GET", "/auth/renovar-token");
 paso(8, "Con el perfil completo, «me» devuelve perfilCompleto: true", r.body?.data?.perfilCompleto === true, `perfilCompleto=${r.body?.data?.perfilCompleto} faltan=${(r.body?.data?.camposFaltantes ?? []).map((c) => c.campo).join(",")}`);
 r = await http(token, "POST", "/justificacion", {});
