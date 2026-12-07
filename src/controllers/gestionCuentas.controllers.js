@@ -6,6 +6,7 @@ import NivelModel from "../models/nivel.model.js";
 import PlanAsociadoModel from "../models/planAsociado.model.js";
 import { dbGetUsuarioConPlan } from "../services/usuarios.services.js";
 import { notificar } from "../services/notificaciones.services.js";
+import { sendCorreoCambiadoEmail, sendCambioCuentaEmail } from "../services/email.services.js";
 import { aplicarCambioDePlan } from "../services/generacionMensualidades.services.js";
 import { registrarAuditoria, diferencias } from "../helpers/auditoria.helpers.js";
 import { validarDatosBasicos, validarDatosPerfil, validarContacto, validarContactoParcial, normalizarParentesco } from "../helpers/validacionesUsuario.helpers.js";
@@ -149,7 +150,21 @@ export const editarFicha = async (req, res) => {
 
         const cambios = [...cambiosUsuario, ...cambiosPerfil, ...cambiosContactos];
         await registrarAuditoria({ actor: req.userFound, accion: 'editar-ficha', entidadId: usuario._id, cambios });
-        if (cambios.length > 0) await notificar(usuario._id, 'perfil', 'El administrador actualizó tu información personal');
+
+        // Avisos (si un correo falla, el cambio igual queda guardado)
+        const correoCambio = cambiosUsuario.some((c) => c.campo === 'email');
+        if (correoCambio) {
+            // Seguridad: al correo anterior se le avisa siempre, sin importar las preferencias
+            await sendCorreoCambiadoEmail(usuario.email, usuario.nombre, datosUsuario.email).catch((error) => console.error(error));
+            await notificar(usuario._id, 'seguridad', 'El correo de tu cuenta fue cambiado');
+        }
+        if (cambios.some((c) => c.campo !== 'email')) {
+            const mensaje = 'El administrador actualizó tu información personal';
+            await notificar(usuario._id, 'perfil', mensaje);
+            if (usuario.preferencias?.correos !== false) {
+                await sendCambioCuentaEmail(correoCambio ? datosUsuario.email : usuario.email, usuario.nombre, `${mensaje}.`).catch((error) => console.error(error));
+            }
+        }
 
         return res.json({ success: true, msg: cambios.length > 0 ? 'Datos actualizados' : 'No había cambios para guardar', cambios: cambios.length });
     } catch (error) {
