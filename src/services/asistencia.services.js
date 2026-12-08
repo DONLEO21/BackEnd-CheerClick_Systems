@@ -1,11 +1,14 @@
 import mongoose from "mongoose";
 import AsistenciaModel, { TIPOS_NOVEDAD } from "../models/asistencia.model.js";
 import JustificacionModel from "../models/justificacion.model.js";
+import HorarioModel from "../models/horario.model.js";
+import PlantillaHorarioModel from "../models/plantilla_horario.model.js";
 import RendimientoModel from "../models/rendimiento.models.js";
 import usuarioModel from "../models/usuarios.model.js";
 import { validarAccesoNivel } from "../helpers/acceso.helpers.js";
 import { errorHttp } from "../helpers/errores.helpers.js";
 import { esFechaISO, hoyISO } from "../helpers/fecha.helpers.js";
+import { diaDeLaSemana } from "../helpers/sesiones.helpers.js";
 import { registrarAuditoria } from "../helpers/auditoria.helpers.js";
 
 // Atletas activos de un nivel. Se consulta directo al modelo de usuarios
@@ -106,6 +109,30 @@ const buscarHorario = async (nivel, fecha) => {
         .lean();
 };
 
+// Por que no se puede tomar la lista ese dia (null si se puede)
+const motivoSinSesion = async (nivel, fecha) => {
+    const plantillas = await PlantillaHorarioModel.find({ nivel }).select('dia').lean();
+    if (plantillas.length === 0) return 'Este nivel no tiene un horario de entrenamiento asignado';
+    const dia = diaDeLaSemana(fecha);
+    if (!plantillas.some((p) => p.dia === dia)) return `Este nivel no tiene entrenamiento el ${dia.toLowerCase()}`;
+
+    // si se cancelo despues de tomar la lista, se deja corregir
+    if (await AsistenciaModel.exists({ nivel, fecha })) return null;
+
+    const inicio = new Date(`${fecha}T00:00:00.000Z`);
+    const fin = new Date(inicio.getTime() + 24 * 60 * 60 * 1000);
+    const sesiones = await HorarioModel.find({ nivel, fecha: { $gte: inicio, $lt: fin } }).select('estado').lean();
+    if (sesiones.length > 0 && !sesiones.some((s) => s.estado === 'Activa')) {
+        return `La sesión de ese día está ${sesiones[0].estado.toLowerCase()}`;
+    }
+    return null;
+};
+
+const validarSesion = async (nivel, fecha) => {
+    const motivo = await motivoSinSesion(nivel, fecha);
+    if (motivo) throw errorHttp(400, motivo);
+};
+
 const validarNivelActivo = async (nivelId) => {
     const NivelModel = mongoose.models.Nivel;
     if (!NivelModel) return { _id: nivelId };
@@ -148,10 +175,11 @@ const dbGetPlanilla = async (usuarioSesion, nivel, fecha) => {
     await validarAccesoNivel(usuarioSesion, nivel);
     const nivelDoc = await validarNivelActivo(nivel);
 
-    const [atletas, registros, horario] = await Promise.all([
+    const [atletas, registros, horario, bloqueo] = await Promise.all([
         dbGetAtletas(nivel),
         AsistenciaModel.find({ nivel, fecha }).lean(),
         buscarHorario(nivel, fecha),
+        motivoSinSesion(nivel, fecha),
     ]);
     const avisos = await JustificacionModel
         .find({ usuario: { $in: atletas.map((a) => a._id) }, fechaAusencia: fecha })
@@ -164,6 +192,7 @@ const dbGetPlanilla = async (usuarioSesion, nivel, fecha) => {
         nivel: nivelDoc,
         fecha,
         horario,   // null si ese día no hay sesión programada
+        bloqueo,
         atletas: atletas.map((a) => ({ usuario: a, asistencia: porUsuario.get(String(a._id)) ?? null, aviso: avisoDe.get(String(a._id)) ?? null })),
     };
 };
@@ -178,6 +207,7 @@ const dbGuardarAsistenciaDia = async (usuarioSesion, { nivel, fecha, registros }
 
     await validarAccesoNivel(usuarioSesion, nivel);
     await validarNivelActivo(nivel);
+    await validarSesion(nivel, fecha);
 
     const atletas = await dbGetAtletas(nivel);
     const idsNivel = new Set(atletas.map((a) => String(a._id)));
@@ -255,6 +285,7 @@ const dbCreateAsistencia = async (usuarioSesion, { usuario, nivel, fecha, tipoNo
     if (fecha > hoyISO()) throw errorHttp(400, 'No se puede registrar asistencia de una fecha futura');
     await validarAccesoNivel(usuarioSesion, nivel);
     await validarNivelActivo(nivel);
+    await validarSesion(nivel, fecha);
 
     const horario = await buscarHorario(nivel, fecha);
     const asistencia = await AsistenciaModel.create({ usuario, nivel, fecha, tipoNovedad, horario: horario?._id ?? null, registradoPor: usuarioSesion._id });
