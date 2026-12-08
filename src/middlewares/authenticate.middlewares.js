@@ -13,6 +13,23 @@ const RUTAS_CON_CLAVE_PENDIENTE = ['/api/auth/renovar-token', '/api/auth/cambiar
 const PREFIJOS_DE_NEGOCIO = ['/api/pagos', '/api/mensualidades', '/api/solicitud', '/api/justificacion', '/api/inscripciones_competencias'];
 const perfilObligatorio = () => String(process.env.PERFIL_OBLIGATORIO ?? '').toLowerCase() === 'true';
 
+const rutaActual = ( req ) => `${ req.method } ${ ( req.baseUrl + req.path ).replace( /\/+$/, '' ) }`;
+
+// Lo único permitido mientras el usuario no cambie la contraseña que le asignó el admin
+const RUTAS_CAMBIO_CONTRASENA = [
+    'GET /api/auth/renovar-token',
+    'PATCH /api/auth/cambiar-contrasena'
+];
+
+// Perfil incompleto: solo podra usar su perfil, y sus notificaciones
+const permitidaSinPerfil = ( req ) => {
+    const ruta = rutaActual( req );
+    return ruta === 'POST /api/perfilusuario'
+        || RUTAS_CAMBIO_CONTRASENA.includes( ruta )
+        || ( req.baseUrl + req.path ).startsWith( '/api/perfilusuario/me' )
+        || req.baseUrl === '/api/notificaciones';
+};
+
 const authMiddleware = async (req, res, next) => {
     try {
         const token = req.header('X-Token');
@@ -61,6 +78,22 @@ const authMiddleware = async (req, res, next) => {
 
         // Vista de entrenador de un administrador que también entrena: solo restringe los datos a sus niveles
         userFound.vistaEntrenador = req.get('X-Vista') === 'entrenador' && tieneRol(userFound, 'Entrenador');
+        // Contraseña asignada por el admin: hasta cambiarla, solo puede hacer eso (o renovar el token)
+        if ( userFound.debeCambiarContrasena && ! RUTAS_CAMBIO_CONTRASENA.includes( rutaActual( req ) ) ) {
+            return res.status(403).json({
+                msg: 'Debes cambiar tu contraseña antes de continuar',
+                codigo: 'CAMBIO_CONTRASENA_REQUERIDO'
+            });
+        }
+
+        // Cuenta nueva: hasta completar el perfil solo ve su perfil (y el dashboard sin datos)
+        if ( userFound.debeCompletarPerfil && ! permitidaSinPerfil( req ) ) {
+            return res.status(403).json({
+                msg: 'Debes completar tu perfil antes de continuar',
+                codigo: 'PERFIL_INCOMPLETO'
+            });
+        }
+
         req.userFound = userFound;
         next();
 

@@ -1,0 +1,27 @@
+info:
+  name: Cambiar contraseña
+  type: http
+  seq: 8
+
+http:
+  method: PATCH
+  url: http://localhost:3000/api/auth/cambiar-contrasena
+  headers:
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |-
+      {
+        "contrasenaActual": "{{loginContrasena}}",
+        "contrasena": "{{nuevaContrasena}}",
+        "confirmarContrasena": "{{nuevaContrasena}}"
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

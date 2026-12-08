@@ -8,14 +8,16 @@ http:
   url: http://localhost:3000/api/auth/registro
   body:
     type: json
-    data: |2-
-        {
-          "nombre": "Ivan",
-          "apellido": "Pérez",
-          "email": "ivumumu@gmail.com",
-          "contrasena": "Al123456",
-          "planAsociado": "6adc072966eb1483436687cc"
-        }
+    data: |
+      {
+        "nombre": "Camila",
+        "apellido": "Díaz Herrera",
+        "email": "atleta.nuevo@example.com",
+        "contrasena": "{{nuevaContrasena}}",
+        "rol": "Atleta",
+        "nivel": "6b02e25a7f15605671468a74",
+        "planAsociado": "6adbdc578b12628e22a5bd50"
+      }
   auth: inherit
 
 settings:

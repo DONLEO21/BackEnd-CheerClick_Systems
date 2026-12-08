@@ -12,7 +12,7 @@ const crearLimiter = ( minutos, limite, msg ) => rateLimit({
 // Login: solo cuentan los intentos fallidos, así un usuario que entra bien no gasta
 const loginLimiter = rateLimit({
     windowMs: 30 * 60 * 1000,
-    limit: 10,
+    limit: 3,
     skipSuccessfulRequests: true,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
@@ -23,10 +23,10 @@ const loginLimiter = rateLimit({
 const registerLimiter = crearLimiter( 60, 10, 'Demasiados registros desde esta red. Intenta más tarde' );
 
 // Pedir código (olvidé contraseña y reenviar código): cada petición envía un correo
-const forgotLimiter = crearLimiter( 15, 5, 'Demasiadas solicitudes de código. Intenta de nuevo en 15 minutos' );
+const forgotLimiter = crearLimiter( 15, 3, 'Demasiadas solicitudes de código. Intenta de nuevo en 15 minutos' );
 
 // Verificar código y cambiar contraseña
-const resetLimiter = crearLimiter( 15, 10, 'Demasiados intentos. Intenta de nuevo en 15 minutos' );
+const resetLimiter = crearLimiter( 15, 5, 'Demasiados intentos. Intenta de nuevo en 15 minutos' );
 
 export {
     loginLimiter,

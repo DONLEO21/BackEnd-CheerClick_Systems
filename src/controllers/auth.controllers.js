@@ -1,9 +1,9 @@
 import crypto from "node:crypto";
 import { verifyPassword, generarPassword } from "../helpers/bcrypt.helpers.js";
-import { dbGetUserByEmail, dbGetUserForReset, dbUpdateUsuario, dbCreateUsuario, dbFindUserByEmail, dbValidarNivelYPlan } from "../services/usuarios.services.js";
+import { dbGetUserByEmail, dbGetUserForReset, dbUpdateUsuario, dbCreateUsuario, dbFindUserByEmail, dbValidarNivelYPlan, dbGetUsuarioConContrasena } from "../services/usuarios.services.js";
 import { generateToken } from "../helpers/jwt.helpers.js";
 import { rolesDe } from "../helpers/roles.helpers.js";
-import { EMAIL_REGEX } from "../helpers/validacionesUsuario.helpers.js";
+import { EMAIL_REGEX, validarContrasena } from "../helpers/validacionesUsuario.helpers.js";
 import { sendResetCodeEmail, sendContrasenaCambiadaEmail } from "../services/email.services.js";
 import { notificar } from "../services/notificaciones.services.js";
 import usuarioModel from "../models/usuarios.model.js";
@@ -23,9 +23,8 @@ const registrarUsuario = async (req, res) => {
     if (!email) errors.email = 'El correo es obligatorio';
     else if (!EMAIL_REGEX.test(email)) errors.email = 'El correo no es válido';
 
-    if (!contrasena || contrasena.length < 8) {
-      errors.contrasena = 'La contraseña debe tener mínimo 8 caracteres';
-    }
+    const errorContrasena = validarContrasena(contrasena);
+    if (errorContrasena) errors.contrasena = errorContrasena;
 
     // Nivel y plan: obligatorios, existentes y activos
     Object.assign(errors, await dbValidarNivelYPlan({ nivel, planAsociado }) ?? {});
@@ -296,10 +295,9 @@ const restablecerContrasena = async (req, res) => {
     const { contrasena, confirmarContrasena } = req.body;
 
     // Validar las contraseñas antes de tocar el código
-    if (!contrasena || contrasena.length < 8) {
-      return res
-        .status(400)
-        .json({ msg: "La contraseña debe tener mínimo 8 caracteres" });
+    const errorContrasena = validarContrasena(contrasena);
+    if (errorContrasena) {
+      return res.status(400).json({ msg: errorContrasena });
     }
 
     if (contrasena !== confirmarContrasena) {
@@ -313,9 +311,10 @@ const restablecerContrasena = async (req, res) => {
       return res.status(result.status).json({ msg: result.msg });
     }
 
-    // Guardar la nueva contraseña encriptada y borrar el código para que no se reutilice
+    // Guardar la nueva contraseña encriptada y borrar el código para que no se reutilice.
+    // Si era una contraseña asignada por el admin, ya la eligió el usuario: no hay que pedirla otra vez
     await dbUpdateUsuario(result.user._id, {
-      $set: { contrasena: generarPassword(contrasena), resetAttempts: 0, debeCambiarClave: false, claveCambiadaEn: new Date() },
+      $set: { contrasena: generarPassword(contrasena), resetAttempts: 0, debeCambiarContrasena: false, debeCambiarClave: false, claveCambiadaEn: new Date() },
       $unset: { resetCodeHash: 1, resetCodeExpires: 1 },
     });
 
@@ -334,39 +333,65 @@ const restablecerContrasena = async (req, res) => {
   }
 };
 
-// PATCH /api/auth/cambiar-contrasena { actual, nueva, confirmar }
-// Política: mínimo 8 caracteres (la misma del registro) y distinta de la actual. Al cambiarla se quita la marca de contraseña
-// temporal, se invalidan los tokens anteriores y se entrega uno nuevo para seguir en esta sesión.
+// ---------- Cambiar contraseña (con sesión iniciada) ----------
+// También es el cambio obligatorio del primer ingreso cuando el admin creó la cuenta
 const cambiarContrasena = async (req, res) => {
   try {
-    const { actual, nueva, confirmar } = req.body ?? {};
-    const errors = {};
-    if (!actual) errors.actual = "Escribe tu contraseña actual";
-    if (!nueva || String(nueva).length < 8) errors.nueva = "La contraseña debe tener mínimo 8 caracteres";
-    else if (actual && nueva === actual) errors.nueva = "La contraseña nueva debe ser distinta de la actual";
-    if (nueva && confirmar !== nueva) errors.confirmar = "Las contraseñas no coinciden";
-    if (Object.keys(errors).length) return res.status(400).json({ success: false, msg: Object.values(errors)[0], errors });
+    // Acepta también los nombres que usa el frontend de main: { actual, nueva, confirmar }
+    const body = req.body ?? {};
+    const contrasenaActual = body.contrasenaActual ?? body.actual;
+    const contrasena = body.contrasena ?? body.nueva;
+    const confirmarContrasena = body.confirmarContrasena ?? body.confirmar;
 
-    const usuario = await usuarioModel.findById(req.userFound._id);
-    if (!verifyPassword(actual, usuario.contrasena)) {
-      return res.status(400).json({ success: false, msg: "La contraseña actual no es correcta", errors: { actual: "La contraseña actual no es correcta" } });
+    const errors = {};
+    if (!contrasenaActual) errors.contrasenaActual = "Escribe tu contraseña actual";
+    const errorContrasena = validarContrasena(contrasena);
+    if (errorContrasena) {
+      errors.contrasena = errorContrasena;
+    } else if (contrasena !== confirmarContrasena) {
+      errors.confirmarContrasena = "Las contraseñas no coinciden";
     }
 
-    usuario.contrasena = generarPassword(nueva);
-    usuario.debeCambiarClave = false;
-    usuario.claveCambiadaEn = new Date();
-    await usuario.save({ validateModifiedOnly: true });
+    if (Object.keys(errors).length > 0) {
+      return res.status(400).json({ errors });
+    }
 
-    try { await sendContrasenaCambiadaEmail(usuario.email, usuario.nombre); } catch (error) { console.error(error); }
-    await notificar(usuario._id, "seguridad", "Tu contraseña fue cambiada");
+    const user = await dbGetUsuarioConContrasena(req.userFound._id);
 
-    const token = generateToken({ _id: usuario._id, nombre: usuario.nombre, apellido: usuario.apellido, email: usuario.email, rol: usuario.rol, roles: rolesDe(usuario), status: usuario.status });
-    const jsonObj = usuario.toObject();
+    // 400 y no 401: la sesión es válida, solo la contraseña escrita está mal
+    if (!verifyPassword(contrasenaActual, user.contrasena)) {
+      return res.status(400).json({ errors: { contrasenaActual: "La contraseña actual no es correcta" } });
+    }
+
+    if (verifyPassword(contrasena, user.contrasena)) {
+      return res.status(400).json({ errors: { contrasena: "La nueva contraseña debe ser diferente a la actual" } });
+    }
+
+    await dbUpdateUsuario(user._id, {
+      contrasena: generarPassword(contrasena),
+      debeCambiarContrasena: false,
+      debeCambiarClave: false,
+      claveCambiadaEn: new Date(),
+    });
+
+    // Aviso de seguridad: siempre por correo, sin importar las preferencias
+    try {
+      await sendContrasenaCambiadaEmail(user.email, user.nombre);
+    } catch (error) {
+      console.error(error);
+    }
+    await notificar(user._id, 'seguridad', 'Tu contraseña fue cambiada');
+
+    // claveCambiadaEn invalida los tokens anteriores: se entrega uno nuevo para seguir en esta sesión
+    const actualizado = await usuarioModel.findById(user._id);
+    const token = generateToken({ _id: actualizado._id, nombre: actualizado.nombre, apellido: actualizado.apellido, email: actualizado.email, rol: actualizado.rol, roles: rolesDe(actualizado), status: actualizado.status });
+    const jsonObj = actualizado.toObject();
     delete jsonObj.contrasena;
-    res.json({ msg: "Contraseña actualizada", token, data: { ...jsonObj, ...(await estadoDePerfil(usuario)) } });
+
+    res.json({ msg: "¡Contraseña actualizada!", token, data: { ...jsonObj, ...(await estadoDePerfil(actualizado)) } });
   } catch (error) {
     console.error(error);
-    res.status(500).json({ msg: "No se pudo cambiar la contraseña" });
+    res.status(500).json({ msg: "No se pudo actualizar la contraseña" });
   }
 };
 

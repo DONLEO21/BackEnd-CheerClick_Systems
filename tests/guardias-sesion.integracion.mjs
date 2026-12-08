@@ -7,6 +7,7 @@ import usuarioModel from "../src/models/usuarios.model.js";
 import NivelModel from "../src/models/nivel.model.js";
 import PlanAsociadoModel from "../src/models/planAsociado.model.js";
 import { generarPassword } from "../src/helpers/bcrypt.helpers.js";
+import { validarContrasena } from "../src/helpers/validacionesUsuario.helpers.js";
 
 const URI = process.env.URI_MONGO || "";
 const BASE = (process.env.BASE_URL || "http://127.0.0.1:3995").replace(/\/$/, "") + "/api";
@@ -68,18 +69,25 @@ r = await http(token, "GET", "/perfilusuario/me");
 paso("3c", "GET /perfilusuario → 403 CAMBIO_CLAVE_REQUERIDO (primero la contraseña)", r.status === 403 && r.body?.code === "CAMBIO_CLAVE_REQUERIDO", resumen(r));
 r = await http(token, "GET", "/auth/renovar-token");
 paso("3d", "«me» (renovar-token) sí responde (200) y trae las marcas", r.status === 200 && r.body?.data?.debeCambiarClave === true, resumen(r));
-r = await http(token, "PATCH", "/auth/cambiar-contrasena", { actual: TEMPORAL, nueva: TEMPORAL, confirmar: TEMPORAL });
-paso("4a", "La nueva contraseña no puede ser igual a la temporal (400)", r.status === 400, resumen(r));
-r = await http(token, "PATCH", "/auth/cambiar-contrasena", { actual: "otra-cosa-123", nueva: "NuevaClave456", confirmar: "NuevaClave456" });
-paso("4b", "Con la contraseña actual incorrecta (400)", r.status === 400 && r.body?.errors?.actual, resumen(r));
-r = await http(token, "PATCH", "/auth/cambiar-contrasena", { actual: TEMPORAL, nueva: "corta", confirmar: "corta" });
-paso("4c", "Contraseña de menos de 8 caracteres (400)", r.status === 400 && r.body?.errors?.nueva, resumen(r));
-r = await http(token, "PATCH", "/auth/cambiar-contrasena", { actual: TEMPORAL, nueva: "NuevaClave456", confirmar: "Distinta456" });
-paso("4d", "Confirmación distinta (400)", r.status === 400 && r.body?.errors?.confirmar, resumen(r));
+
+// Cuerpo de /auth/cambiar-contrasena con los nombres actuales del API.
+// Solo se permiten 5 peticiones cada 15 minutos por IP (RNF-007): aquí se usan las 5. Para repetir la prueba, reinicia el backend.
+const cambio = (contrasenaActual, contrasena, confirmarContrasena = contrasena) => ({ contrasenaActual, contrasena, confirmarContrasena });
+r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio(TEMPORAL, TEMPORAL));
+paso("4a", "La nueva contraseña no puede ser igual a la temporal (400)", r.status === 400 && r.body?.errors?.contrasena, resumen(r));
+r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio("otra-cosa-123", "NuevaClave456"));
+paso("4b", "Con la contraseña actual incorrecta (400)", r.status === 400 && r.body?.errors?.contrasenaActual, resumen(r));
+r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio(TEMPORAL, "corta"));
+paso("4c", "Contraseña de menos de 8 caracteres (400)", r.status === 400 && r.body?.errors?.contrasena, resumen(r));
+// El resto de la política se comprueba con la misma función que usa el backend, sin gastar peticiones
+paso("4c2", "Contraseña sin letra mayúscula: no es válida", !!validarContrasena("sinmayuscula456"));
+paso("4c3", "Contraseña sin número: no es válida", !!validarContrasena("SinNumeroAqui"));
+r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio(TEMPORAL, "NuevaClave456", "Distinta456"));
+paso("4d", "Confirmación distinta (400)", r.status === 400 && r.body?.errors?.confirmarContrasena, resumen(r));
 
 const tokenViejo = token;
 await dormir(1200); // los tokens llevan la hora en segundos: se espera para que el viejo quede estrictamente antes del cambio
-r = await http(token, "PATCH", "/auth/cambiar-contrasena", { actual: TEMPORAL, nueva: "NuevaClave456", confirmar: "NuevaClave456" });
+r = await http(token, "PATCH", "/auth/cambiar-contrasena", cambio(TEMPORAL, "NuevaClave456"));
 paso(5, "Cambio correcto (200): debeCambiarClave pasa a false y entrega un token nuevo", r.status === 200 && r.body?.data?.debeCambiarClave === false && !!r.body?.token && !("contrasena" in r.body.data), resumen(r));
 token = r.body?.token;
 r = await http(tokenViejo, "GET", "/auth/renovar-token");
@@ -92,7 +100,7 @@ paso("5d", "Entra con la nueva contraseña y debeCambiarClave es false", r.statu
 
 console.log("\nGuardia 2: perfil completo (atleta)\n");
 r = await http(token, "GET", "/niveles");
-paso("6a", "Las consultas siguen permitidas con el perfil incompleto (GET /niveles 200)", r.status === 200, resumen(r));
+paso("6a", "Cuenta nueva con el perfil incompleto: las consultas también se bloquean (GET /niveles → 403 PERFIL_INCOMPLETO)", r.status === 403 && r.body?.codigo === "PERFIL_INCOMPLETO", resumen(r));
 r = await http(token, "GET", "/perfilusuario/me");
 paso("6b", "El perfil siempre es accesible (no responde PERFIL_INCOMPLETO)", r.body?.code !== "PERFIL_INCOMPLETO" && r.status !== 403, resumen(r));
 for (const [nombre, metodo, ruta] of [["justificación", "POST", "/justificacion"], ["pedido de implementos", "POST", "/solicitudImplementos"], ["pago", "POST", "/pagos"], ["inscripción a competencia", "POST", "/inscripciones_competencias"]]) {
@@ -105,7 +113,10 @@ paso("7b", "El guardia de perfil NO aplica a administradores (no responde PERFIL
 
 // El atleta completa su perfil (se escribe directo: la subida del certificado se prueba desde la interfaz)
 await db.collection("perfilusuarios").insertOne({ tipoDocumento: "Cédula de Ciudadanía", numDocumento: `${PREFIJO}-2`, genero: "Femenino", telefono: "3001112233", eps: "SURA", certificadoEps: "uploads/certificado.pdf", fechaNacimiento: new Date("2010-05-10T00:00:00Z"), perteneceA: new mongoose.Types.ObjectId(idNuevo), status: true, createdAt: new Date(), updatedAt: new Date() });
-await db.collection("contactoemergencias").insertOne({ nombre: "Madre", apellido: "Prueba", telefono: "3001112233", parentesco: "Madre", createdBy: new mongoose.Types.ObjectId(idNuevo), status: true, createdAt: new Date(), updatedAt: new Date() });
+// Una cuenta nueva de atleta necesita sus 2 contactos
+await db.collection("contactoemergencias").insertMany(["Madre", "Padre"].map((p) => ({ nombre: p, apellido: "Prueba", telefono: "3001112233", parentesco: p, createdBy: new mongoose.Types.ObjectId(idNuevo), status: true, createdAt: new Date(), updatedAt: new Date() })));
+// Al guardar el perfil desde la interfaz el backend quita esta marca; aquí se quita a mano porque se escribió directo en la base
+await db.collection("usuarios").updateOne({ _id: new mongoose.Types.ObjectId(idNuevo) }, { $set: { debeCompletarPerfil: false } });
 r = await http(token, "GET", "/auth/renovar-token");
 paso(8, "Con el perfil completo, «me» devuelve perfilCompleto: true", r.body?.data?.perfilCompleto === true, `perfilCompleto=${r.body?.data?.perfilCompleto} faltan=${(r.body?.data?.camposFaltantes ?? []).map((c) => c.campo).join(",")}`);
 r = await http(token, "POST", "/justificacion", {});

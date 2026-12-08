@@ -6,6 +6,30 @@ info:
 http:
   method: PATCH
   url: http://localhost:3000/api/perfilusuario/me
+  headers:
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |-
+      {
+        "contactos": [
+          {
+            "nombre": "Patricia",
+            "apellido": "Español",
+            "telefono": "3200000001",
+            "parentesco": "Madre",
+            "principal": true
+          },
+          {
+            "nombre": "Andrés",
+            "apellido": "Español",
+            "telefono": "3300000001",
+            "parentesco": "Padre",
+            "principal": false
+          }
+        ]
+      }
   auth: inherit
 
 settings:

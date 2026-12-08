@@ -150,7 +150,8 @@ const aprobarSolicitud = async ( req, res ) => {
         const data = await dbUpdateUsuario( id, {
             estadoSolicitud: 'Aprobada',
             rol: rol,
-            codigo: await dbGenerarCodigo( rol )
+            codigo: await dbGenerarCodigo( rol ),
+            debeCompletarPerfil: true
         });
 
         // Un atleta aprobado con plan ya debe ver su mensualidad del mes pendiente por pagar (idempotente)

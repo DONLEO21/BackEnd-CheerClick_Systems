@@ -85,6 +85,18 @@ const usuarioSchema = new Schema({
         enum: ['Pendiente', 'Aprobada', 'Rechazada'],
         default: 'Aprobada'   // Los usuarios que ya existen quedan aprobados
     },
+    // Contraseña creada por admin,
+    // así que el usuario debe cambiarla antes de usar el sistema
+    debeCambiarContrasena: {
+        type: Boolean,
+        default: false
+    },
+    // Cuenta nueva (aprobada o creada por el admin), solo puede usar su perfil
+    // hasta completar todos los datos
+    debeCompletarPerfil: {
+        type: Boolean,
+        default: false
+    },
     // Preferencias de comunicación
     preferencias: {
         notificaciones: { type: Boolean, default: true },
@@ -107,7 +119,18 @@ const usuarioSchema = new Schema({
 },
 //Opciones del esquema
 {
-    timestamps: true
+    timestamps: true,
+    // Incluye los campos virtuales (iniciales) al responder
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
+    id: false
+});
+
+// Iniciales para el cuando no hay foto de perfil (primera letra del nombre  y del apellido )
+usuarioSchema.virtual('iniciales').get(function () {
+    const n = this.nombre?.trim()[0] ?? '';
+    const a = this.apellido?.trim()[0] ?? '';
+    return (n + a).toUpperCase();
 });
 
 // Parte 2: Definir el modelo. Dicho modelo esta atado al nombre de documento

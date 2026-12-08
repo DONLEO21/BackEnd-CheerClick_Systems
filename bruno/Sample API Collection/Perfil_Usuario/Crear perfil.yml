@@ -6,6 +6,20 @@ info:
 http:
   method: POST
   url: http://localhost:3000/api/perfilusuario
+  headers:
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |
+      {
+        "tipoDocumento": "Tarjeta de Identidad",
+        "numDocumento": "1100000010",
+        "genero": "Femenino",
+        "telefono": "3100000010",
+        "fechaNacimiento": "2009-01-02",
+        "eps": "SURA"
+      }
   auth: inherit
 
 settings:

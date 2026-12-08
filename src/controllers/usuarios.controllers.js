@@ -1,6 +1,7 @@
 import { dbCreateUsuario, dbGetUsuario, dbUpdateUsuario, dbFindUserByEmail, dbGenerarCodigo, dbValidarNivelYPlan, REQUISITOS_ROL, PREFIJOS } from "../services/usuarios.services.js";
 import { generarPassword } from "../helpers/bcrypt.helpers.js";
-import { sendCorreoCambiadoEmail, sendCambioCuentaEmail } from "../services/email.services.js";
+import { validarContrasena } from "../helpers/validacionesUsuario.helpers.js";
+import { sendCorreoCambiadoEmail, sendCambioCuentaEmail, sendCuentaCreadaEmail } from "../services/email.services.js";
 import { notificar } from "../services/notificaciones.services.js";
 import { asegurarMensualidadActual } from "../services/generacionMensualidades.services.js";
 
@@ -50,8 +51,9 @@ const createUsuario = async (req, res) => {
         delete usuario.debeCambiarClave;
         delete usuario.claveCambiadaEn;
 
-        if (!usuario.contrasena || usuario.contrasena.length < 8) {
-            return res.status(400).json({ errors: { contrasena: 'La contraseña debe tener mínimo 8 caracteres' } });
+        const errorContrasena = validarContrasena(usuario.contrasena);
+        if (errorContrasena) {
+            return res.status(400).json({ errors: { contrasena: errorContrasena } });
         }
 
         // Nivel y plan según el rol (lo que no se exige, si viene, se valida igual)
@@ -65,9 +67,15 @@ const createUsuario = async (req, res) => {
             return res.status(409).json({ errors: { email: 'Este correo ya está registrado' } });
         }
 
+        // Se guarda en texto plano solo por envio al correo; en la BD queda encriptada
+        const contrasenaTemporal = usuario.contrasena;
+
         usuario.contrasena = generarPassword(usuario.contrasena);
         usuario.debeCambiarClave = true;   // contraseña asignada por el administrador: el usuario debe cambiarla al entrar
         usuario.codigo = await dbGenerarCodigo(usuario.rol);
+        // La contraseña la eligió el admin, asi que el usuario debe cambiarla al ingresar
+        usuario.debeCambiarContrasena = true;
+        usuario.debeCompletarPerfil = true;
 
         // «También actúa como entrenador»: solo en administradores (los datos de edad se validan en la edición de perfil)
         const tambienEntrenador = usuario.tambienEntrenador === true && usuario.rol === 'Administrador';
@@ -80,7 +88,16 @@ const createUsuario = async (req, res) => {
         // Un atleta creado por el administrador con plan ya debe tener su mensualidad del mes
         if (nuevo.rol === 'Atleta' && nuevo.estadoSolicitud === 'Aprobada') await asegurarMensualidadActual(nuevo._id);
 
-        res.status(201).json({ msg: 'Registra usuario', data: sinContrasena(nuevo) });
+        // Si el correo falla, la cuenta igual queda creada
+        let correoEnviado = true;
+        try {
+            await sendCuentaCreadaEmail(nuevo.email, nuevo.nombre, nuevo.rol, contrasenaTemporal);
+        } catch (error) {
+            console.error(error);
+            correoEnviado = false;
+        }
+
+        res.status(201).json({ msg: 'Registra usuario', correoEnviado, data: sinContrasena(nuevo) });
     }
     catch (error) {
         responderError(res, error, 'Error al registrar usuario');
@@ -110,6 +127,8 @@ const updateUsuario = async (req, res) => {
         delete inputData.estadoSolicitud;
         delete inputData.rol;
         delete inputData.status;
+        delete inputData.debeCambiarContrasena;
+        delete inputData.debeCompletarPerfil;
 
         // Correo: en minúscula y sin repetir
         if (inputData.email) {
