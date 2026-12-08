@@ -101,7 +101,7 @@ const buscarHorario = async (nivel, fecha) => {
     const inicio = new Date(`${fecha}T00:00:00.000Z`);
     const fin = new Date(inicio.getTime() + 24 * 60 * 60 * 1000);
     return await HorarioModel
-        .findOne({ nivel, estado: 'Activo', fecha: { $gte: inicio, $lt: fin } })
+        .findOne({ nivel, estado: 'Activa', fecha: { $gte: inicio, $lt: fin } })
         .sort({ franjaInicio: 1 })
         .lean();
 };
@@ -135,7 +135,7 @@ const dbGetAsistencia = async (query = {}, restriccion = {}) => {
 
     // Solo se hace populate de los modelos que ya existen
     if (mongoose.models.Nivel) consulta = consulta.populate('nivel', 'nombre imagenEntre estado');
-    if (mongoose.models.horario) consulta = consulta.populate('horario', 'enfoque lugar tipo franjaInicio franjaFin');
+    if (mongoose.models.Horario) consulta = consulta.populate('horario', 'enfoque lugar tipo franjaInicio franjaFin');
 
     const asistencias = await consulta.sort({ fecha: -1 }).lean();
 
