@@ -1,0 +1,11 @@
+name: Desarrollo
+variables:
+  - name: token
+    value: ""
+    description: "Token obtenido al iniciar sesión"
+  - name: loginEmail
+    value: ""
+    description: "Correo de tu cuenta de prueba"
+  - name: loginContrasena
+    value: ""
+    description: "Contraseña de tu cuenta de prueba"

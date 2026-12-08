@@ -21,19 +21,28 @@
   "main": "index.js",
   "scripts": {
     "dev": "node --env-file .env --watch src/index.js",
+    "migrar:asistencia": "node --env-file .env scripts/migrar-asistencia.js",
+    "migrar:codigos": "node --env-file .env scripts/migrar-codigos.js",
+    "verificar:codigos": "node --env-file .env scripts/verificar-codigos.js",
+    "auditar:niveles": "node --env-file .env scripts/auditar-niveles.js",
     "auditar:fechas": "node --env-file .env scripts/auditar-fechas-nacimiento.js",
+    "auditar:imagenes": "node --env-file .env scripts/auditar-imagenes.js",
+    "auditar:competencias": "node --env-file .env scripts/auditar-competencias.js",
     "auditar:usuarios": "node --env-file .env scripts/auditar-usuarios.js",
-    "migrar:roles": "node --env-file .env scripts/migrar-roles.js",
     "probar:admin-entrenador": "node --env-file .env tests/admin-entrenador.integracion.mjs",
-    "probar:guardias": "node --env-file .env tests/guardias-sesion.integracion.mjs"
+    "probar:guardias": "node --env-file .env tests/guardias-sesion.integracion.mjs",
+    "migrar:roles": "node --env-file .env scripts/migrar-roles.js",
+    "backfill:mensualidades": "node --env-file .env scripts/backfill-mensualidades.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
+    "cors": "^2.8.6",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.3",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.11.1",
     "multer": "^2.5.0",
+    "node-cron": "^4.6.0",
     "nodemailer": "^10.4.0"
   }
 }

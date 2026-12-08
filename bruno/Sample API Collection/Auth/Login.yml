@@ -10,9 +10,9 @@ http:
     type: json
     data: |-
       {
-        "email": "camila.diaz@example.com",
-        "contrasena": "Ca123456"
-      } 
+        "email": "{{loginEmail}}",
+        "contrasena": "{{loginContrasena}}"
+      }
   auth: inherit
 
 settings:

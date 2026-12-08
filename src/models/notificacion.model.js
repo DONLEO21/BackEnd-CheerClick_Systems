@@ -10,7 +10,7 @@ const notificacionSchema = new Schema({
     
     },
     tipo:{ 
-        type: String, enum: ['seguridad', 'perfil', 'cuenta', 'pago', 'justificacion'], 
+        type: String, enum: ['seguridad', 'perfil', 'cuenta', 'pago', 'justificacion', 'pedido'], 
         required: true 
     },
     titulo:{

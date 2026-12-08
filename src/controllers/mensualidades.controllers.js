@@ -1,4 +1,7 @@
 import { dbCreateMensualidad, dbGetMensualidad, dbGetMensualidades, dbUpdateMensualidad } from "../services/mensualidades.services.js";
+import { generarMensualidadesDelMes, asegurarMensualidadActual, marcarVencidas, diaVencimiento, periodoDe } from "../services/generacionMensualidades.services.js";
+import { dbGetUsuarioConPlan } from "../services/usuarios.services.js";
+import { responderError } from "../helpers/errores.helpers.js";
 
 const getFiltroPorRol = (user) => {
     switch (user.rol) {
@@ -38,6 +41,42 @@ const CreateMensualidad = async (req, res) => {
     }
 };
 
+// POST /api/mensualidades/generar  { periodo?: 'AAAA-MM' }  (solo administrador)
+// Ejecuta la misma generación del cron (idempotente): útil para pruebas, demos o si el servidor estuvo apagado.
+const GenerarMensualidades = async (req, res) => {
+    try {
+        const resultado = await generarMensualidadesDelMes({ periodo: req.body?.periodo || undefined });
+        return res.status(200).json({
+            success: true,
+            msg: `Mensualidades de ${resultado.periodo}: ${resultado.creadas} creadas, ${resultado.omitidas} ya existían`,
+            data: resultado
+        });
+    } catch (error) {
+        responderError(res, error, 'No se pudieron generar las mensualidades');
+    }
+};
+
+// GET /api/mensualidades/mi-plan  (atleta): su plan VIGENTE (el actual del usuario, no el de la última mensualidad), el valor
+// del plan y el día de corte configurado. Con esto "Mi plan de membresía" muestra datos reales aunque aún no haya mensualidades.
+const GetMiPlan = async (req, res) => {
+    try {
+        const usuario = await dbGetUsuarioConPlan(req.userFound._id);
+        const plan = usuario?.planAsociado ?? null;
+        return res.json({
+            success: true,
+            msg: 'Plan vigente del atleta',
+            data: {
+                plan: plan ? { _id: plan._id, nombre: plan.nombre, valor: plan.valor } : null,
+                nivel: usuario?.nivel?.nombre ?? null,
+                diaCorte: diaVencimiento(),
+                periodoActual: periodoDe(),
+            },
+        });
+    } catch (error) {
+        responderError(res, error, 'No se pudo consultar tu plan');
+    }
+};
+
 const GetMensualidad = async (req, res) => {
     try {
         const filter = getFiltroPorRol(req.userFound);
@@ -46,6 +85,11 @@ const GetMensualidad = async (req, res) => {
             return res.status(403).json({ msg: 'No tienes permisos para consultar las mensualidades' });
         }
 
+        // Recuperación perezosa: un atleta activo con plan al que le falte la mensualidad del mes la recibe al abrir sus pagos;
+        // y lo que sigue sin enviarse después de su vencimiento pasa a Vencido.
+        if (req.userFound.rol === 'Atleta') await asegurarMensualidadActual(req.userFound._id);
+        await marcarVencidas().catch((e) => console.error('[mensualidades] marcarVencidas', e));
+
         let data = await dbGetMensualidad(filter);
 
         const { buscar, estado, mes, plan, nivel } = req.query;
@@ -53,7 +97,7 @@ const GetMensualidad = async (req, res) => {
         if (buscar) {
             const texto = buscar.toLowerCase();
             data = data.filter(m =>
-                `${m.usuario?.nombre} ${m.usuario?.apellido}`.toLowerCase().includes(texto)
+                `${m.usuario?.nombre} ${m.usuario?.apellido}`.toLowerCase().includes(texto) || (m.pago?.codigo ?? '').toLowerCase().includes(texto)
             );
         }
         if (estado) data = data.filter(m => m.pago?.estado === estado);
@@ -140,5 +184,7 @@ export {
     CreateMensualidad,
     GetMensualidad,
     UpdateMensualidad,
-    GetMensualidades
+    GetMensualidades,
+    GenerarMensualidades,
+    GetMiPlan
 };
