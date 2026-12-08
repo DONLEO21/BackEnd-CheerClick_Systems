@@ -55,6 +55,19 @@ const justificacionSchema = new Schema(
       required: [true, "La asistencia es obligatoria"],
       unique: true,
     },
+    // solo se llenan cuando el atleta avisa antes de la sesion (todavia no hay asistencia)
+    usuario: {
+      type: Schema.Types.ObjectId,
+      ref: "usuario",
+    },
+    nivel: {
+      type: Schema.Types.ObjectId,
+      ref: "Nivel",
+    },
+    fechaAusencia: {
+      type: String,
+      match: [/^\d{4}-\d{2}-\d{2}$/, "La fecha debe tener formato AAAA-MM-DD"],
+    },
     // Quien revisa la justificación (entrenador/administrador). Requiere el modelo 'usuario'
     revisor: {
       type: Schema.Types.ObjectId,
@@ -66,6 +79,12 @@ const justificacionSchema = new Schema(
     timestamps: true,
     versionKey: false,
   },
+);
+
+// un solo aviso por atleta y dia
+justificacionSchema.index(
+  { usuario: 1, fechaAusencia: 1 },
+  { unique: true, partialFilterExpression: { fechaAusencia: { $type: "string" } } },
 );
 
 // Código visible consecutivo JU001, JU002… (el _id interno se conserva para las relaciones)

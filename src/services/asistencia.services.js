@@ -6,6 +6,7 @@ import usuarioModel from "../models/usuarios.model.js";
 import { validarAccesoNivel } from "../helpers/acceso.helpers.js";
 import { errorHttp } from "../helpers/errores.helpers.js";
 import { esFechaISO, hoyISO } from "../helpers/fecha.helpers.js";
+import { registrarAuditoria } from "../helpers/auditoria.helpers.js";
 
 // Atletas activos de un nivel. Se consulta directo al modelo de usuarios
 // para no depender de funciones en usuarios.services.js
@@ -17,9 +18,26 @@ const dbGetAtletas = async (nivel) => {
         .lean();
 };
 
+// guarda en auditoria quien cambio el estado
+const auditarCambio = (actor, asistencia, anterior) => registrarAuditoria({
+    actor,
+    accion: 'modificar-asistencia',
+    entidad: 'asistencia',
+    entidadId: asistencia._id,
+    cambios: [{ campo: 'tipoNovedad', anterior, nuevo: asistencia.tipoNovedad }],
+});
+
 // Mantiene coherente la justificación con la novedad de la asistencia
 const sincronizarJustificacion = async (asistencia, nuevoTipo, { motivo, revisorId } = {}) => {
-    const existente = await JustificacionModel.findOne({ asistencia: asistencia._id });
+    const existente = await JustificacionModel.findOne({
+        $or: [{ asistencia: asistencia._id }, { usuario: asistencia.usuario, fechaAusencia: asistencia.fecha }],
+    });
+
+    // el atleta aviso antes: se une el aviso con la asistencia de ese dia
+    if (existente && String(existente.asistencia) !== String(asistencia._id)) {
+        existente.asistencia = asistencia._id;
+        await existente.save();
+    }
 
     if (nuevoTipo === 'Justificado') {
         if (!existente) {
@@ -48,6 +66,15 @@ const sincronizarJustificacion = async (asistencia, nuevoTipo, { motivo, revisor
     if (existente && existente.estado === 'Aprobada') {
         existente.estado = 'Rechazada';
         existente.observaciones = 'Se cambió el estado de la asistencia';
+        existente.revisor = revisorId;
+        existente.fechaRevision = new Date();
+        await existente.save();
+    }
+
+    // si al final asistio, la solicitud pendiente se cierra
+    if (existente && existente.estado === 'Pendiente' && ['Presente', 'Tarde'].includes(nuevoTipo)) {
+        existente.estado = 'Rechazada';
+        existente.observaciones = 'El atleta asistió a la sesión';
         existente.revisor = revisorId;
         existente.fechaRevision = new Date();
         await existente.save();
@@ -102,7 +129,9 @@ const dbGetAsistencia = async (query = {}, restriccion = {}) => {
     }
 
     let consulta = AsistenciaModel.find({ ...filtro, ...restriccion })
-        .populate('usuario', 'nombre apellido');
+        .populate('usuario', 'nombre apellido')
+        .populate('registradoPor', 'nombre apellido')
+        .populate('modificadoPor', 'nombre apellido');
 
     // Solo se hace populate de los modelos que ya existen
     if (mongoose.models.Nivel) consulta = consulta.populate('nivel', 'nombre imagenEntre estado');
@@ -124,17 +153,23 @@ const dbGetPlanilla = async (usuarioSesion, nivel, fecha) => {
         AsistenciaModel.find({ nivel, fecha }).lean(),
         buscarHorario(nivel, fecha),
     ]);
+    const avisos = await JustificacionModel
+        .find({ usuario: { $in: atletas.map((a) => a._id) }, fechaAusencia: fecha })
+        .select('usuario estado motivo')
+        .lean();
+    const avisoDe = new Map(avisos.map((j) => [String(j.usuario), j]));
     const porUsuario = new Map(registros.map((r) => [String(r.usuario), r]));
 
     return {
         nivel: nivelDoc,
         fecha,
         horario,   // null si ese día no hay sesión programada
-        atletas: atletas.map((a) => ({ usuario: a, asistencia: porUsuario.get(String(a._id)) ?? null })),
+        atletas: atletas.map((a) => ({ usuario: a, asistencia: porUsuario.get(String(a._id)) ?? null, aviso: avisoDe.get(String(a._id)) ?? null })),
     };
 };
 
 // Guarda el día completo de un nivel. Los atletas no enviados quedan como Inasistencia
+// (o Justificado si ya tenian el aviso aprobado). En dias anteriores solo se guardan los enviados
 const dbGuardarAsistenciaDia = async (usuarioSesion, { nivel, fecha, registros } = {}) => {
     if (!nivel) throw errorHttp(400, 'El nivel es obligatorio');
     if (!esFechaISO(fecha)) throw errorHttp(400, 'La fecha debe tener formato AAAA-MM-DD');
@@ -156,26 +191,50 @@ const dbGuardarAsistenciaDia = async (usuarioSesion, { nivel, fecha, registros }
         }
         porUsuario.set(String(r.usuario), r);
     }
-    for (const id of idsNivel) {
-        if (!porUsuario.has(id)) porUsuario.set(id, { usuario: id, tipoNovedad: 'Inasistencia' });
+    const previas = await AsistenciaModel.find({ fecha, usuario: { $in: [...idsNivel, ...porUsuario.keys()] } }).lean();
+    const previaDe = new Map(previas.map((a) => [String(a.usuario), a]));
+
+    if (fecha === hoyISO()) {
+        const avisados = new Set((await JustificacionModel.distinct('usuario', { fechaAusencia: fecha, estado: 'Aprobada' })).map(String));
+        for (const id of idsNivel) {
+            if (porUsuario.has(id) || previaDe.has(id)) continue;
+            porUsuario.set(id, { usuario: id, tipoNovedad: avisados.has(id) ? 'Justificado' : 'Inasistencia' });
+        }
     }
+
+    const advertencias = [];
+    // un atleta que cambio de nivel ya puede tener la asistencia de ese dia en el otro
+    const enOtroNivel = [...porUsuario.keys()].filter((id) => previaDe.has(id) && String(previaDe.get(id).nivel) !== String(nivel));
+    enOtroNivel.forEach((id) => porUsuario.delete(id));
+    if (enOtroNivel.length > 0) advertencias.push(`${enOtroNivel.length} atleta(s) ya tenían la asistencia de ese día en otro nivel y no se modificaron.`);
 
     const horario = await buscarHorario(nivel, fecha);   // PENDIENTE
     const lista = [...porUsuario.values()];
+    const porGuardar = lista.filter((r) => previaDe.get(String(r.usuario))?.tipoNovedad !== r.tipoNovedad);
 
-    await AsistenciaModel.bulkWrite(lista.map((r) => ({
-        updateOne: {
-            filter: { usuario: r.usuario, nivel, fecha },
-            update: { $set: { tipoNovedad: r.tipoNovedad, horario: horario?._id ?? null } },
-            upsert: true,
-        },
-    })));
+    if (porGuardar.length > 0) {
+        await AsistenciaModel.bulkWrite(porGuardar.map((r) => ({
+            updateOne: {
+                filter: { usuario: r.usuario, nivel, fecha },
+                update: {
+                    $set: {
+                        tipoNovedad: r.tipoNovedad,
+                        horario: horario?._id ?? null,
+                        ...(previaDe.has(String(r.usuario)) && { modificadoPor: usuarioSesion._id }),
+                    },
+                    ...(!previaDe.has(String(r.usuario)) && { $setOnInsert: { registradoPor: usuarioSesion._id } }),
+                },
+                upsert: true,
+            },
+        })));
+    }
 
     // La asistencia YA quedó guardada (bulkWrite). Si falla la sincronización de una justificación no se
     // responde con error (el frontend mostraría "no se pudo guardar" aunque sí se guardó): se informa como advertencia.
-    const advertencias = [];
     const guardadas = await AsistenciaModel.find({ nivel, fecha, usuario: { $in: lista.map((r) => r.usuario) } });
     for (const a of guardadas) {
+        const previa = previaDe.get(String(a.usuario));
+        if (previa && previa.tipoNovedad !== a.tipoNovedad) await auditarCambio(usuarioSesion, a, previa.tipoNovedad);
         try {
             await sincronizarJustificacion(a, a.tipoNovedad, {
                 motivo: porUsuario.get(String(a.usuario))?.motivo,
@@ -193,11 +252,12 @@ const dbGuardarAsistenciaDia = async (usuarioSesion, { nivel, fecha, registros }
 const dbCreateAsistencia = async (usuarioSesion, { usuario, nivel, fecha, tipoNovedad, motivo } = {}) => {
     if (!nivel) throw errorHttp(400, 'El nivel es obligatorio');
     if (!esFechaISO(fecha)) throw errorHttp(400, 'La fecha debe tener formato AAAA-MM-DD');
+    if (fecha > hoyISO()) throw errorHttp(400, 'No se puede registrar asistencia de una fecha futura');
     await validarAccesoNivel(usuarioSesion, nivel);
     await validarNivelActivo(nivel);
 
     const horario = await buscarHorario(nivel, fecha);
-    const asistencia = await AsistenciaModel.create({ usuario, nivel, fecha, tipoNovedad, horario: horario?._id ?? null });
+    const asistencia = await AsistenciaModel.create({ usuario, nivel, fecha, tipoNovedad, horario: horario?._id ?? null, registradoPor: usuarioSesion._id });
     await sincronizarJustificacion(asistencia, asistencia.tipoNovedad, { motivo, revisorId: usuarioSesion._id });
     return asistencia;
 };
@@ -211,8 +271,11 @@ const dbUpdateAsistencia = async (usuarioSesion, id, { tipoNovedad, motivo } = {
 
     await validarAccesoNivel(usuarioSesion, asistencia.nivel);
 
+    const anterior = asistencia.tipoNovedad;
     asistencia.tipoNovedad = tipoNovedad;   // solo se permite cambiar la novedad
+    if (anterior !== tipoNovedad) asistencia.modificadoPor = usuarioSesion._id;
     await asistencia.save();
+    if (anterior !== tipoNovedad) await auditarCambio(usuarioSesion, asistencia, anterior);
     await sincronizarJustificacion(asistencia, tipoNovedad, { motivo, revisorId: usuarioSesion._id });
     return asistencia;
 };
@@ -235,5 +298,6 @@ export {
     dbGetPlanilla,
     dbGuardarAsistenciaDia,
     dbDeleteAsistencia,
-    dbUpdateAsistencia
+    dbUpdateAsistencia,
+    auditarCambio
 }
