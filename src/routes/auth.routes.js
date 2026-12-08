@@ -14,9 +14,6 @@ router.post( '/login', loginLimiter, loginUsuario );
 // 3. Renovación de credenciales (token) -> ya exige token, sin límite
 router.get( '/renovar-token', authMiddleware, renovarToken );
 
-// 3.1 Cambio de contraseña estando autenticado (obligatorio con contraseña temporal)
-router.patch( '/cambiar-contrasena', loginLimiter, authMiddleware, cambiarContrasena );
-
 // 4. Recuperar contraseña (3 pasos)
 router.post( '/olvide-contrasena', forgotLimiter, olvideContrasena );        // Paso 1: enviar código al correo
 router.post( '/reenviar-codigo', forgotLimiter, olvideContrasena );          // Reenviar código (misma lógica)
