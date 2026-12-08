@@ -13,9 +13,9 @@ http:
     type: json
     data: |-
       {
-        "contrasenaActual": "Da123456",
-        "contrasena": "Da1234567",
-        "confirmarContrasena": "Da1234567"
+        "contrasenaActual": "{{loginContrasena}}",
+        "contrasena": "{{nuevaContrasena}}",
+        "confirmarContrasena": "{{nuevaContrasena}}"
       }
   auth: inherit
 

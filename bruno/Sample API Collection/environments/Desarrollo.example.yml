@@ -9,3 +9,6 @@ variables:
   - name: loginContrasena
     value: ""
     description: "Contraseña de tu cuenta de prueba"
+  - name: nuevaContrasena
+    value: ""
+    description: "Contraseña nueva para registrar una cuenta o cambiar la actual"
