@@ -2,13 +2,16 @@ import {
     dbCreatePerfilUsuario,
     dbGetPerfilUsuario,
     dbUpdatePerfilUsuario,
-    dbGetPerfilByUsuario
+    dbGetPerfilByUsuario, dbGetFotosByUsuarios
 } from "../services/perfilUsuario.services.js";
 import { dbGetContactosByUsuario, dbCreateContactoE, dbUpdateContactoE } from "../services/contactoEmergencia.services.js";
 import { dbGetUsuarioConPlan, dbFindUserByEmail, dbUpdateUsuario } from "../services/usuarios.services.js";
 import { sendCorreoCambiadoEmail } from "../services/email.services.js";
 import { notificar } from "../services/notificaciones.services.js";
 import usuarioModel from "../models/usuarios.model.js";
+import NivelModel from "../models/nivel.model.js";
+import { nivelesDelEntrenador } from "../helpers/acceso.helpers.js";
+import { actuaComoEntrenador } from "../helpers/roles.helpers.js";
 import { validarFechaNacimiento } from "../helpers/fecha.helpers.js";
 import { guardarFoto, borrarFoto, guardarCertificado, borrarCertificado, rutaCertificado, nombreDescargaCertificado } from "../services/archivos.services.js";
 
@@ -533,8 +536,36 @@ const updateMisPreferencias = async (req, res) => {
     }
 }
 
+// GET /api/perfilusuario/me/fotos : fotos de las personas que este usuario puede ver (la interfaz las usa en todos los avatares)
+// Administrador: todas. Entrenador: la suya y las de los atletas de sus niveles. Atleta: la suya y la del entrenador de su nivel.
+const getFotosVisibles = async (req, res) => {
+    try {
+        const yo = req.userFound;
+        let filtro = {};
+
+        if (actuaComoEntrenador(yo)) {
+            filtro = { $or: [{ _id: yo._id }, { rol: 'Atleta', nivel: { $in: await nivelesDelEntrenador(yo._id) } }] };
+        } else if (yo.rol !== 'Administrador') {
+            const nivel = yo.nivel ? await NivelModel.findById(yo.nivel).select('usuario').lean() : null;
+            filtro = { _id: { $in: [yo._id, nivel?.usuario].filter(Boolean) } };
+        }
+
+        const usuarios = await usuarioModel.find(filtro).select('codigo').lean();
+        const codigoDe = new Map(usuarios.map((u) => [String(u._id), u.codigo ?? null]));
+        const perfiles = await dbGetFotosByUsuarios(usuarios.map((u) => u._id));
+
+        res.json({
+            msg: 'Fotos de perfil',
+            data: perfiles.map((p) => ({ usuario: p.perteneceA, codigo: codigoDe.get(String(p.perteneceA)), foto: p.fotoPerfil }))
+        });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ msg: 'No se pudieron obtener las fotos' });
+    }
+}
+
 export {
-    createPerfilUsuario, updatePerfilUsuario, getMiPerfil,
+    createPerfilUsuario, updatePerfilUsuario, getMiPerfil, getFotosVisibles,
     updateMiPerfil, updateMiFoto, updateMiCertificado,
     descargarMiCertificado, updateMisContactos, updateMisPreferencias
 }

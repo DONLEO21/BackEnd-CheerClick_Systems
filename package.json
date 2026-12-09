@@ -23,6 +23,7 @@
     "dev": "node --env-file .env --watch src/index.js",
     "migrar:asistencia": "node --env-file .env scripts/migrar-asistencia.js",
     "migrar:codigos": "node --env-file .env scripts/migrar-codigos.js",
+    "migrar:codigos-usuarios": "node --env-file .env scripts/asignar-codigos-usuarios.js",
     "verificar:codigos": "node --env-file .env scripts/verificar-codigos.js",
     "auditar:niveles": "node --env-file .env scripts/auditar-niveles.js",
     "auditar:fechas": "node --env-file .env scripts/auditar-fechas-nacimiento.js",
